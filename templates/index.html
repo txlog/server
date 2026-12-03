@@ -267,7 +267,7 @@
         var html = '<div >';
         data.anomalies.slice(0, 5).forEach(function (a) {
           var color = a.severity === 'high' ? 'kumo-danger' : (a.severity === 'medium' ? 'kumo-warning' : 'kumo-brand');
-          html += '<div class="py-3 flex items-center gap-3"><span class="bg-' + color + '/10 border border-' + color + '/20 text-' + color + ' text-xs font-bold px-2.5 py-1 rounded-md">' + a.severity + '</span><span class="text-kumo-default"><strong class="font-medium">' + a.hostname + '</strong>: ' + a.description + '</span></div>';
+          html += '<div class="py-3 flex items-center gap-3"><span class="bg-' + color + '/10 border border-' + color + '/20 text-' + color + ' text-xs font-bold px-2.5 py-1 rounded-md">' + esc(a.severity) + '</span><span class="text-kumo-default"><strong class="font-medium">' + esc(a.hostname) + '</strong>: ' + esc(a.description) + '</span></div>';
         });
         if (data.anomalies.length > 5) {
           html += '<div class="py-3 text-sm text-kumo-subtle">... and ' + (data.anomalies.length - 5) + ' more</div>';
@@ -293,7 +293,7 @@
           data.forEach(function (item) {
             var row = document.createElement('tr');
             row.className = '';
-            row.innerHTML = '<td class="text-kumo-default">' + item.hostname + '</td><td class="text-right"><a class="text-kumo-brand text-sm font-medium px-3 py-1 rounded-md border border-kumo-brand/20 hover:bg-kumo-brand/10 transition-colors" href="/assets/' + item.machine_id + '">Details</a></td>';
+            row.innerHTML = '<td class="text-kumo-default">' + esc(item.hostname) + '</td><td class="text-right"><a class="text-kumo-brand text-sm font-medium px-3 py-1 rounded-md border border-kumo-brand/20 hover:bg-kumo-brand/10 transition-colors" href="/assets/' + esc(item.machine_id) + '">Details</a></td>';
             tb.appendChild(row);
           });
         } else {
@@ -318,7 +318,7 @@
           data.forEach(function (item) {
             var row = document.createElement('tr');
             row.className = '';
-            row.innerHTML = '<td class="text-kumo-default">' + item.hostname + '</td><td class="text-right"><a class="text-kumo-brand text-sm font-medium px-3 py-1 rounded-md border border-kumo-brand/20 hover:bg-kumo-brand/10 transition-colors" href="/assets/' + item.machine_id + '">Details</a></td>';
+            row.innerHTML = '<td class="text-kumo-default">' + esc(item.hostname) + '</td><td class="text-right"><a class="text-kumo-brand text-sm font-medium px-3 py-1 rounded-md border border-kumo-brand/20 hover:bg-kumo-brand/10 transition-colors" href="/assets/' + esc(item.machine_id) + '">Details</a></td>';
             tb.appendChild(row);
           });
         } else {

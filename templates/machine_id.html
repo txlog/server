@@ -446,7 +446,7 @@
       'UNKNOWN': 'bg-kumo-tint text-kumo-muted border border-kumo-line'
     };
     var cls = colors[severity] || colors['UNKNOWN'];
-    return '<span class="text-xs font-bold px-1.5 py-0.5 rounded-sm ' + cls + '">' + severity + '</span>';
+    return '<span class="text-xs font-bold px-1.5 py-0.5 rounded-sm ' + cls + '">' + esc(severity) + '</span>';
   }
 
   function closeAllDropdowns() {
@@ -487,7 +487,7 @@
           result.items.forEach(function (item) {
             var row = document.createElement('tr');
             row.className = '';
-            row.innerHTML = '<td class="py-2 text-kumo-default">' + item.action + '</td><td class="py-2 text-kumo-default">' + item.name + '</td><td class="py-2 text-kumo-default">' + item.version + '</td><td class="py-2 text-kumo-default">' + item.release + '</td><td class="py-2 text-kumo-default">' + item.repo + '</td>';
+            row.innerHTML = '<td class="py-2 text-kumo-default">' + esc(item.action) + '</td><td class="py-2 text-kumo-default">' + esc(item.name) + '</td><td class="py-2 text-kumo-default">' + esc(item.version) + '</td><td class="py-2 text-kumo-default">' + esc(item.release) + '</td><td class="py-2 text-kumo-default">' + esc(item.repo) + '</td>';
             tableBody.appendChild(row);
           });
         } else {
@@ -551,8 +551,8 @@
               ? '<span class="text-xs font-bold px-1.5 py-0.5 rounded-sm bg-kumo-success/15 text-kumo-success">FIXED</span>'
               : '<span class="text-xs font-bold px-1.5 py-0.5 rounded-sm bg-kumo-danger/15 text-kumo-danger">INTRODUCED</span>';
             row.innerHTML = '<td class="py-2">' + severityBadge(v.severity) + '</td>' +
-              '<td class="py-2"><a href="https://osv.dev/vulnerability/' + v.id + '" target="_blank" class="text-kumo-brand hover:underline font-mono text-xs">' + v.id + '</a></td>' +
-              '<td class="py-2 text-xs text-kumo-default">' + v.package + '-' + v.version + '</td>' +
+              '<td class="py-2"><a href="https://osv.dev/vulnerability/' + esc(v.id) + '" target="_blank" class="text-kumo-brand hover:underline font-mono text-xs">' + esc(v.id) + '</a></td>' +
+              '<td class="py-2 text-xs text-kumo-default">' + esc(v.package) + '-' + esc(v.version) + '</td>' +
               '<td class="py-2">' + statusBadge + '</td>';
             tbody.appendChild(row);
           });

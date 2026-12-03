@@ -388,12 +388,12 @@
           resultArea.classList.remove('hidden');
           compiledArea.textContent = data.compiled || '';
           if (data.error) {
-            listArea.innerHTML = '<span class="text-kumo-danger">' + data.error + '</span>';
+            listArea.innerHTML = '<span class="text-kumo-danger">' + esc(data.error) + '</span>';
           } else if (!data.hostnames || data.hostnames.length === 0) {
             listArea.innerHTML = '<span class="text-kumo-muted">No matching hostnames found.</span>';
           } else {
             listArea.innerHTML = data.hostnames.map(function (h) {
-              return '<div class="py-0.5">' + h + '</div>';
+              return '<div class="py-0.5">' + esc(h) + '</div>';
             }).join('');
           }
         });
@@ -505,12 +505,12 @@
         document.getElementById('preview-modal-compiled').textContent = data.compiled || '';
         var list = document.getElementById('preview-modal-list');
         if (data.error) {
-          list.innerHTML = '<span class="text-kumo-danger">' + data.error + '</span>';
+          list.innerHTML = '<span class="text-kumo-danger">' + esc(data.error) + '</span>';
         } else if (!data.hostnames || data.hostnames.length === 0) {
           list.innerHTML = '<span class="text-kumo-muted">No matching hostnames found.</span>';
         } else {
           list.innerHTML = data.hostnames.map(function (h) {
-            return '<div class="py-0.5">' + h + '</div>';
+            return '<div class="py-0.5">' + esc(h) + '</div>';
           }).join('');
           if (data.count >= 20) {
             list.innerHTML += '<div class="text-kumo-muted pt-1 border-t border-kumo-line/50 mt-1">Showing first 20 results.</div>';
@@ -518,7 +518,7 @@
         }
       })
       .catch(function (e) {
-        document.getElementById('preview-modal-list').innerHTML = '<span class="text-kumo-danger">Error: ' + e.message + '</span>';
+        document.getElementById('preview-modal-list').innerHTML = '<span class="text-kumo-danger">Error: ' + esc(e.message) + '</span>';
       });
   }
 
@@ -540,12 +540,12 @@
       .then(function (data) {
         resultArea.classList.remove('hidden');
         if (data.error) {
-          listArea.innerHTML = '<span class="text-kumo-danger">' + data.error + '</span>';
+          listArea.innerHTML = '<span class="text-kumo-danger">' + esc(data.error) + '</span>';
         } else if (!data.hostnames || data.hostnames.length === 0) {
           listArea.innerHTML = '<span class="text-kumo-muted">No matching hostnames found.</span>';
         } else {
           listArea.innerHTML = data.hostnames.map(function (h) {
-            return '<div class="py-0.5">' + h + '</div>';
+            return '<div class="py-0.5">' + esc(h) + '</div>';
           }).join('');
         }
       });
@@ -569,12 +569,12 @@
       .then(function (data) {
         resultArea.classList.remove('hidden');
         if (data.error) {
-          listArea.innerHTML = '<span class="text-kumo-danger">' + data.error + '</span>';
+          listArea.innerHTML = '<span class="text-kumo-danger">' + esc(data.error) + '</span>';
         } else if (!data.hostnames || data.hostnames.length === 0) {
           listArea.innerHTML = '<span class="text-kumo-muted">No matching hostnames found.</span>';
         } else {
           listArea.innerHTML = data.hostnames.map(function (h) {
-            return '<div class="py-0.5">' + h + '</div>';
+            return '<div class="py-0.5">' + esc(h) + '</div>';
           }).join('');
         }
       });
@@ -589,12 +589,12 @@
       .then(function (data) {
         var list = document.getElementById('preview-modal-env-list');
         if (data.error) {
-          list.innerHTML = '<span class="text-kumo-danger">' + data.error + '</span>';
+          list.innerHTML = '<span class="text-kumo-danger">' + esc(data.error) + '</span>';
         } else if (!data.hostnames || data.hostnames.length === 0) {
           list.innerHTML = '<span class="text-kumo-muted">No matching hostnames found.</span>';
         } else {
           list.innerHTML = data.hostnames.map(function (h) {
-            return '<div class="py-0.5">' + h + '</div>';
+            return '<div class="py-0.5">' + esc(h) + '</div>';
           }).join('');
           if (data.count >= 20) {
             list.innerHTML += '<div class="text-kumo-muted pt-1 border-t border-kumo-line/50 mt-1">Showing first 20 results.</div>';
@@ -602,7 +602,7 @@
         }
       })
       .catch(function (e) {
-        document.getElementById('preview-modal-env-list').innerHTML = '<span class="text-kumo-danger">Error: ' + e.message + '</span>';
+        document.getElementById('preview-modal-env-list').innerHTML = '<span class="text-kumo-danger">Error: ' + esc(e.message) + '</span>';
       });
   }
 
@@ -615,12 +615,12 @@
       .then(function (data) {
         var list = document.getElementById('preview-modal-svc-list');
         if (data.error) {
-          list.innerHTML = '<span class="text-kumo-danger">' + data.error + '</span>';
+          list.innerHTML = '<span class="text-kumo-danger">' + esc(data.error) + '</span>';
         } else if (!data.hostnames || data.hostnames.length === 0) {
           list.innerHTML = '<span class="text-kumo-muted">No matching hostnames found.</span>';
         } else {
           list.innerHTML = data.hostnames.map(function (h) {
-            return '<div class="py-0.5">' + h + '</div>';
+            return '<div class="py-0.5">' + esc(h) + '</div>';
           }).join('');
           if (data.count >= 20) {
             list.innerHTML += '<div class="text-kumo-muted pt-1 border-t border-kumo-line/50 mt-1">Showing first 20 results.</div>';
@@ -628,7 +628,7 @@
         }
       })
       .catch(function (e) {
-        document.getElementById('preview-modal-svc-list').innerHTML = '<span class="text-kumo-danger">Error: ' + e.message + '</span>';
+        document.getElementById('preview-modal-svc-list').innerHTML = '<span class="text-kumo-danger">Error: ' + esc(e.message) + '</span>';
       });
   }
 </script>

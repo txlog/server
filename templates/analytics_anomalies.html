@@ -94,7 +94,7 @@
             .then(function (response) { return response.json(); })
             .then(function (data) {
                 if (data.error) {
-                    document.getElementById('anomalies-body').innerHTML = '<div class="bg-kumo-danger/10 text-kumo-danger text-sm px-4 py-3 rounded-lg border border-kumo-danger/20">' + data.error + '</div>';
+                    document.getElementById('anomalies-body').innerHTML = '<div class="bg-kumo-danger/10 text-kumo-danger text-sm px-4 py-3 rounded-lg border border-kumo-danger/20">' + esc(data.error) + '</div>';
                     return;
                 }
                 document.getElementById('time-window').textContent = data.time_window;
@@ -109,7 +109,7 @@
                         var color = anomaly.severity === 'high' ? 'kumo-danger' : (anomaly.severity === 'medium' ? 'kumo-warning' : 'kumo-brand');
                         var typeName = anomaly.type === 'high_volume' ? 'High Volume' : (anomaly.type === 'rapid_change' ? 'Rapid Change' : 'Downgrade');
                         var detectedAt = new Date(anomaly.detected_at).toLocaleString();
-                        html += '<div class="bg-' + color + '/5 border border-' + color + '/20 rounded-xl p-4"><div class="flex items-start gap-3">{{ template "icon-warning" "w-5 h-5 text-' + color + ' flex-shrink-0 mt-0.5" }}<div><h4 class="font-semibold text-sm mb-1 text-kumo-default">' + anomaly.hostname + ' - ' + typeName + '</h4><p class="text-sm text-kumo-subtle">' + anomaly.description + '</p><div class="flex items-center gap-2 mt-2"><span class="text-xs text-kumo-muted">Detected: ' + detectedAt + '</span><span class="bg-' + color + '/10 text-' + color + ' border border-' + color + '/20 text-xs font-bold px-2 py-0.5 rounded-sm">' + anomaly.severity + '</span></div></div></div></div>';
+                        html += '<div class="bg-' + color + '/5 border border-' + color + '/20 rounded-xl p-4"><div class="flex items-start gap-3">{{ template "icon-warning" "w-5 h-5 text-' + color + ' flex-shrink-0 mt-0.5" }}<div><h4 class="font-semibold text-sm mb-1 text-kumo-default">' + esc(anomaly.hostname) + ' - ' + typeName + '</h4><p class="text-sm text-kumo-subtle">' + esc(anomaly.description) + '</p><div class="flex items-center gap-2 mt-2"><span class="text-xs text-kumo-muted">Detected: ' + detectedAt + '</span><span class="bg-' + color + '/10 text-' + color + ' border border-' + color + '/20 text-xs font-bold px-2 py-0.5 rounded-sm">' + esc(anomaly.severity) + '</span></div></div></div></div>';
                     });
                     html += '</div>';
                     document.getElementById('anomalies-body').innerHTML = html;
@@ -118,7 +118,7 @@
                 }
             })
             .catch(function (error) {
-                document.getElementById('anomalies-body').innerHTML = '<div class="bg-kumo-danger/10 text-kumo-danger text-sm px-4 py-3 rounded-lg border border-kumo-danger/20">Error: ' + error.message + '</div>';
+                document.getElementById('anomalies-body').innerHTML = '<div class="bg-kumo-danger/10 text-kumo-danger text-sm px-4 py-3 rounded-lg border border-kumo-danger/20">Error: ' + esc(error.message) + '</div>';
             });
     }
     document.addEventListener('DOMContentLoaded', loadAnomalies);

@@ -27,8 +27,9 @@ type AssetReport struct {
 }
 
 // UpsertAsset records that hostname/machineID was seen at seenAt, making it
-// the active asset for both. report updates what the machine last reported;
-// nil keeps what is stored.
+// the active asset for both. last_seen never moves back, since agents also
+// send old transactions. report updates what the machine last reported; nil
+// keeps what is stored.
 func UpsertAsset(tx *sql.Tx, hostname, machineID string, seenAt time.Time, report *AssetReport) error {
 	var assetID int
 	var isActive bool
@@ -68,12 +69,12 @@ func UpsertAsset(tx *sql.Tx, hostname, machineID string, seenAt time.Time, repor
 
 	if report == nil {
 		_, err = tx.Exec(`
-			UPDATE assets SET last_seen = $1, is_active = TRUE, deactivated_at = NULL
+			UPDATE assets SET last_seen = GREATEST(last_seen, $1), is_active = TRUE, deactivated_at = NULL
 			WHERE asset_id = $2`, seenAt, assetID)
 	} else {
 		_, err = tx.Exec(`
 			UPDATE assets
-			SET last_seen = $1, is_active = TRUE, deactivated_at = NULL,
+			SET last_seen = GREATEST(last_seen, $1), is_active = TRUE, deactivated_at = NULL,
 			    needs_restarting = $2, restarting_reason = $3, os = $4, agent_version = $5
 			WHERE asset_id = $6
 		`, seenAt, report.NeedsRestarting, report.RestartingReason, report.OS, report.AgentVersion, assetID)

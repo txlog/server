@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/txlog/server/models"
@@ -307,7 +308,11 @@ func PostTransactions(database *sql.DB) gin.HandlerFunc {
 			}
 		}
 
-		err = models.UpsertAsset(tx, body.Hostname, body.MachineID, beginTime.Time, nil)
+		seenAt := time.Now()
+		if beginTime.Valid {
+			seenAt = beginTime.Time
+		}
+		err = models.UpsertAsset(tx, body.Hostname, body.MachineID, seenAt, nil)
 		if err != nil {
 			slog.Error("Error upserting asset:" + err.Error())
 			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "Failed to update asset registry"})

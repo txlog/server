@@ -351,3 +351,34 @@ func TestUpsertAsset_TransactionKeepsExecutionReport(t *testing.T) {
 		t.Errorf("transaction overwrote the execution report: os=%q agent=%q needs_restarting=%v reason=%q", os, agent, needsRestarting, reason)
 	}
 }
+
+// TestUpsertAsset_OldTransactionKeepsLastSeen covers an agent sending its
+// history: an old transaction must not make an asset seen today look stale.
+func TestUpsertAsset_OldTransactionKeepsLastSeen(t *testing.T) {
+	db := testdb.Open(t)
+	defer db.Close()
+	defer cleanupTestData(t, db)
+
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatalf("Failed to begin transaction: %v", err)
+	}
+	defer tx.Rollback()
+
+	hostname, machineID := "test-server08", "test-machine-008"
+	now := time.Now().Truncate(time.Microsecond)
+	if err := UpsertAsset(tx, hostname, machineID, now, nil); err != nil {
+		t.Fatalf("UpsertAsset() failed: %v", err)
+	}
+	if err := UpsertAsset(tx, hostname, machineID, now.AddDate(-1, 0, 0), nil); err != nil {
+		t.Fatalf("UpsertAsset() with an old transaction failed: %v", err)
+	}
+
+	var lastSeen time.Time
+	if err := tx.QueryRow(`SELECT last_seen FROM assets WHERE machine_id = $1`, machineID).Scan(&lastSeen); err != nil {
+		t.Fatalf("Failed to query last_seen: %v", err)
+	}
+	if !lastSeen.Equal(now) {
+		t.Errorf("last_seen = %v, want %v", lastSeen, now)
+	}
+}

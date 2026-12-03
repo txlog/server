@@ -20,12 +20,12 @@ type Execution struct {
 // ExecutionColumns selects, in ScanExecution's order, an executions row.
 const ExecutionColumns = `id, machine_id, hostname, executed_at, success, COALESCE(details, ''),
 	COALESCE(transactions_processed, 0), COALESCE(transactions_sent, 0),
-	COALESCE(agent_version, ''), COALESCE(os, '')`
+	COALESCE(agent_version, ''), COALESCE(os, ''), needs_restarting, restarting_reason`
 
 // ScanExecution reads a row selected with ExecutionColumns.
 func ScanExecution(row interface{ Scan(...any) error }) (Execution, error) {
 	var e Execution
 	err := row.Scan(&e.ExecutionID, &e.MachineID, &e.Hostname, &e.ExecutedAt, &e.Success, &e.Details,
-		&e.TransactionsProcessed, &e.TransactionsSent, &e.AgentVersion, &e.OS)
+		&e.TransactionsProcessed, &e.TransactionsSent, &e.AgentVersion, &e.OS, &e.NeedsRestarting, &e.RestartingReason)
 	return e, err
 }

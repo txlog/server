@@ -1,42 +1,43 @@
 # How to Manage API Keys
 
-API Keys are used by Agents to authenticate with the Txlog Server when pushing data. This guide explains how to create,
-revoke, and delete them.
+Agents use API keys to authenticate with Txlog Server when they send data. This guide shows how to create, revoke and
+delete the keys.
 
 ## Prerequisites
 
-- You must be logged in as an **Admin** (via OIDC or LDAP).
-- If no authentication is configured on the server, API keys are **not required** for agents, and this section is not
-  applicable.
+- You can sign in as an administrator, through OIDC or LDAP.
+- The server has authentication. Without OIDC or LDAP, the agents do not use API keys.
 
-## Creating an API Key
+## Create an API Key
 
-1. Log in to the Txlog Server.
-2. Navigate to the **Admin Panel** (usually `/admin`).
-3. Open the **API Keys** section and click **Generate New Key**.
-4. Enter a **Key Name** with at least 3 characters (e.g., "Production Cluster A").
+1. Open the **Admin Panel** (`/admin`).
+2. Open the **API Keys** section.
+3. Click **Generate New Key**.
+4. In **Key Name**, enter a name with a minimum of 3 characters (for example, "Production Cluster A").
 5. Click **Generate Key**.
-6. **IMPORTANT**: The full API key (`txlog_...`) appears. **Copy this key immediately**. It will never be shown again.
+6. Copy the API key (`txlog_...`).
 
-## Revoking an API Key
+> [!IMPORTANT]
+> Copy the key before you close the window. The server does not show it again.
 
-Revoking a key prevents it from being used but keeps the record in the database for audit purposes.
+## Revoke an API Key
 
-1. Go to the **Admin Panel**.
-2. Find the key in the list.
-3. Click the **Revoke** button and confirm.
-4. The key status will change to `Revoked`. Agents using this key will immediately receive `401 Unauthorized` errors.
+An agent cannot use a revoked key, but the key stays in the list for audits.
 
-## Deleting an API Key
+1. In the **API Keys** section, find the key.
+2. Click **Revoke**.
+3. Click **Revoke Key**.
 
-Deleting a key removes it permanently from the database.
+The status of the key changes to `Revoked`. Agents that use this key get the error `401 Unauthorized` immediately.
 
-1. Go to the **Admin Panel**.
-2. Find the key in the list.
-3. Click the **Delete** button.
-4. Confirm the action.
+## Delete an API Key
 
-## Using the API Key
+This operation removes the key from the database permanently.
 
-Configure your Txlog Agent to use the key by setting the `TXLOG_API_KEY` environment variable or configuration option on
-the agent side.
+1. In the **API Keys** section, find the key.
+2. Click **Delete**.
+3. Click **Delete Permanently**.
+
+## Use the API Key
+
+Set the `TXLOG_API_KEY` environment variable on the agent, or the equivalent option in the agent configuration.

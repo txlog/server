@@ -1,104 +1,102 @@
 # How to Manage OSV Vulnerabilities
 
-This guide explains how administrators can manually manage, update, or completely reset the Open Source Vulnerabilities
-(OSV) database records inside the Txlog server.
+This guide shows how an administrator can update the Open Source Vulnerabilities (OSV) data, or build it again from
+zero.
 
-## Overview
+The server gets new vulnerabilities from the OSV API of Google on a schedule (`CRON_OSV_EXPRESSION`). Use this guide if
+you do not want to wait for the schedule, or if the data is incorrect.
 
-The Txlog server automatically pulls the latest CVEs directly from the Google OSV API on a scheduled interval (e.g.,
-using a CRON expression). However, there may be times when you need to force an update or completely rebuild the local
-vulnerability database if the cached information is outdated or misaligned.
+## Option 1: Update the Data
 
-## Option 1: Trigger a Manual Update
+1. Open the **Admin Panel** (`/admin`).
+2. Open the **Vulnerabilities** section.
+3. Click **Run Manually Now**.
+4. Accept the confirmation message.
 
-If you want to pull down the newest vulnerabilities without waiting for the scheduled job:
+The update runs in the background. The server log shows its progress.
 
-1. Log in to your Txlog **Admin** panel as an Administrator.
-2. In the **Vulnerabilities** section, locate the **Run Manually Now** button.
-3. Click the button. A standard confirmation prompt will appear asking if you wish to proceed.
-4. Confirm the action. The server will launch a background process to fetch and process the current ecosystem mappings
-   against the Google OSV API.
-5. You can check the server logs, or monitor the `vulnerabilities` table to see the incoming records.
+## Option 2: Delete All Data and Build It Again
 
-## Option 2: Reset All Data and Rebuild
+Use this option if the data is damaged, or if vulnerabilities of an operating system are missing.
 
-If you suspect data corruption, missing mapping for specific Linux environments, or you want to force the Txlog server
-to repopulate all CVSS scores from zero:
+> [!CAUTION]
+> This operation deletes all the data in the `vulnerabilities` and `package_vulnerabilities` tables. It also sets the
+> vulnerability counts of each transaction to `0`.
 
-1. Log in to the **Admin** panel.
-2. In the **Vulnerabilities** section, click **Reset All Data & Rebuild**.
-3. A critical warning prompt will appear. **Proceeding will truncate the package vulnerabilities and vulnerabilities
-   tables** and reset every transaction tracking score to `0`.
-4. After confirmation, the database is wiped clean and an intensive API data-fetch job starts.
-5. Wait a few moments depending on the size of your asset network. Go to the `Analytics > Security` dashboard to watch
-   the scores regenerate incrementally.
+1. Open the **Admin Panel** (`/admin`).
+2. Open the **Vulnerabilities** section.
+3. Click **Reset All Data & Rebuild**.
+4. Accept the confirmation message.
 
-### What happens under the hood during a Reset?
+The server then does these steps in the background:
 
-1. **Deletion**: `package_vulnerabilities` and `vulnerabilities` tables are wiped.
-2. **Transaction Reset**: Scoreboard counters (`vulns_fixed`, `vulns_introduced`, `critical_vulns_fixed`,
-   `risk_score_mitigated`) are zeroed out.
-3. **Fetching**: The underlying Go worker groups packages by their exact OS ecosystem (e.g., _AlmaLinux:9_, _Rocky
-   Linux:9_, or _Red Hat:enterprise_linux:9::baseos_) and performs bulk REST API queries.
-4. **Scoring Fallback**: The server extracts CVSS scores intrinsically (e.g., translating "Important" to `8.0`).
-5. **Re-scoring**: It re-evaluates all historical package installations to map mitigating actions accurately back to
-   your dashboard.
+1. It gets the advisories of all the packages again.
+2. It calculates the counts of each transaction again.
+
+The duration depends on the number of assets. To see the new counts, open **Analytics** > **Security & Mitigations**.
+
+For the details, see [OSV Integration](../explanation/osv-integration.md).
 
 ## How Vulnerability Counts Work
 
 ### The Badges
 
-On the asset details page, up to two badges appear next to each transaction ID: a green one with the number of
-vulnerabilities the transaction **fixed**, and a red one with the number it **introduced**.
+The asset page can show two badges adjacent to each transaction ID:
 
-### Counting Logic
+- **Green**: the number of vulnerabilities that the transaction **fixed**.
+- **Red**: the number of vulnerabilities that the transaction **introduced**.
 
-Each vulnerability (ALSA/RHSA/RLSA/CVE) is counted **once**, regardless of how many packages it affects. For example, if
-advisory `ALSA-2025:23279` (AlmaLinux) or `RHSA-2025:23279` (Red Hat) affects five kernel sub-packages (`kernel`,
-`kernel-core`, `kernel-modules`, `kernel-modules-core`, `kernel-modules-extra`), it is counted as **1 vulnerability**,
-not 5.
+### How the Server Counts
 
-An advisory that affects both a build the transaction removed and a build it installed did not change, so it counts as
-neither fixed nor introduced:
+The server counts each advisory (ALSA, RHSA, RLSA or CVE) **one time**, for any number of packages. For example,
+`ALSA-2025:23279` affects five kernel packages (`kernel`, `kernel-core`, `kernel-modules`, `kernel-modules-core` and
+`kernel-modules-extra`). The count is **1**, not 5.
 
-| Column                 | Counts                                                                          |
-| ---------------------- | ------------------------------------------------------------------------------- |
-| `vulns_fixed`          | Advisories that affect a removed build and no installed one.                    |
-| `vulns_introduced`     | Advisories that affect an installed build and no removed one.                   |
-| `critical_vulns_fixed` | The fixed advisories with Critical severity.                                    |
-| `risk_score_mitigated` | CVSS scores of the fixed advisories minus those of the introduced ones.         |
+An advisory can affect a removed build and also an installed build. The transaction did not change the exposure to this
+advisory. As a result, the server does not count it as fixed or as introduced.
 
-"Removed" includes the old build of an upgrade or downgrade and a package made obsolete by another. "Installed" includes
-the new build of an upgrade or downgrade, and reinstalls.
+| Column                 | Value                                                                            |
+| ---------------------- | -------------------------------------------------------------------------------- |
+| `vulns_fixed`          | The advisories that affect a removed build and no installed build.               |
+| `vulns_introduced`     | The advisories that affect an installed build and no removed build.              |
+| `critical_vulns_fixed` | The fixed advisories with Critical severity.                                     |
+| `risk_score_mitigated` | The CVSS scores of the fixed advisories minus the scores of the introduced ones. |
 
-### Severity Classification
+- **Removed builds** include the old build of an upgrade or downgrade, and a package that a different package made
+  obsolete.
+- **Installed builds** include the new build of an upgrade or downgrade, and a build that DNF installed again.
 
-Severity levels (Critical, High, Medium, Low) are inferred from the vulnerability metadata provided by the
-[OSV database](https://osv.dev). When the OSV API does not provide an explicit severity, the server attempts to infer it
-from keywords in the vulnerability summary and details fields.
+### Severity
 
-### Viewing Vulnerability Details
+The severity (Critical, High, Medium or Low) comes from the [OSV database](https://osv.dev). If OSV does not give a
+severity, the server looks for it in the text of the advisory.
 
-On the asset details page, each transaction row has a split button. The main "Details" button shows the transaction
-packages, while the dropdown arrow reveals a "Vulnerabilities" option that opens a dedicated modal listing every CVE
-associated with the transaction, including its severity, the affected package, and whether it was fixed or introduced.
-The "Vulnerabilities" option is disabled for transactions that have no associated vulnerability data.
+### See the Vulnerabilities of a Transaction
 
-## Check a CVE Across the Fleet
+1. Open the page of the asset.
+2. Click the arrow adjacent to the **Details** button of the transaction.
+3. Click **Vulnerabilities**.
 
-On **Analytics > Security & Mitigations**, enter a CVE in the **CVE Exposure** card. The same data is available from
-`GET /v1/vulnerabilities/{cve}/assets`. Every active asset is listed with one status:
+The window shows each advisory, its severity and the affected package. It also shows if the transaction fixed or
+introduced the advisory. If the transaction has no vulnerability data, you cannot click **Vulnerabilities**.
 
-| Status         | Meaning                                                                                  |
-| -------------- | ---------------------------------------------------------------------------------------- |
-| Vulnerable     | An affected package build is still installed. The builds are listed.                     |
-| Not vulnerable | An affected build was installed and is gone. The date is when the last one was removed.  |
-| Unknown        | The operating system has no OSV ecosystem, so the asset cannot be evaluated.             |
-| Not affected   | No affected build was ever recorded for this asset.                                      |
+## Find the Assets That a CVE Affects
 
-**Not affected** only reflects what reached the DNF history. A package that was installed outside of it, for example
-one baked into a machine image, is not visible to Txlog.
+1. Open **Analytics** > **Security & Mitigations**.
+2. Enter the CVE in the **CVE Exposure** card.
 
-The CVE is matched through the `upstream` field of the OSV advisories (`ALSA`, `RLSA`, `RHSA`), which the OSV update job
-stores. After upgrading to a version with this feature, run the OSV update once (Option 1 above). Until then, every
-lookup reports that no advisory covers the CVE.
+You can get the same data from `GET /v1/vulnerabilities/{cve}/assets`. The result shows each active asset with one
+status:
+
+| Status         | Meaning                                                                                     |
+| -------------- | ------------------------------------------------------------------------------------------- |
+| Vulnerable     | The asset has an affected build. The result shows the builds.                               |
+| Not vulnerable | The asset had an affected build, but not now. The date shows when the last one was removed. |
+| Unknown        | The operating system has no OSV ecosystem. The server cannot calculate the status.          |
+| Not affected   | The server has no record of an affected build on this asset.                                |
+
+**Not affected** uses only the DNF history. Txlog cannot see a package that is not in that history (for example, a
+package that is part of a machine image).
+
+The server finds the CVE in the `upstream` field of the OSV advisories (`ALSA`, `RLSA` and `RHSA`). If you upgraded from
+a version without this function, do an update (Option 1). Until then, the result shows that no advisory covers the CVE.

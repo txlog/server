@@ -1,33 +1,29 @@
 # Your First API Request
 
-In this tutorial, you will learn how to interact with the Txlog Server API. We will check the server version and
-retrieve a list of registered machines.
+In this tutorial, you use the Txlog Server API to get the server version and a list of machines.
 
 ## Prerequisites
 
-- You have completed the [Getting Started](getting-started.md) tutorial.
-- The server is running at `http://localhost:8080`.
-- You have `curl` installed (or another API client like Postman).
+- You did the [Getting Started](getting-started.md) tutorial.
+- The server runs at `http://localhost:8080`.
+- You have `curl` (or a different API client, such as Postman).
 
-## Authentication Note
+## Authentication
 
-By default, when running in development mode (without OIDC or LDAP configured), the API endpoints are **open** and do
-not require an API key.
+The server of the Getting Started tutorial has no OIDC or LDAP configuration. As a result, its API is **open**, and you
+do not use an API key.
 
-If you were running in production with authentication enabled, you would need to include the `X-API-Key` header in your
-requests.
+On a server with authentication, add the `X-API-Key` header to each request.
 
-## Step 1: Check Server Version
+## Step 1: Get the Server Version
 
-The simplest endpoint to test is `/v1/version`. This confirms the API is responsive.
-
-Run the following command:
+The `/v1/version` endpoint shows that the API operates. Run this command:
 
 ```bash
 curl http://localhost:8080/v1/version
 ```
 
-**Expected Response:**
+**Response:**
 
 ```json
 {
@@ -35,27 +31,27 @@ curl http://localhost:8080/v1/version
 }
 ```
 
-_(Note: `make run` builds a development version. Release builds answer with their number, such as `1.40.0`)._
+`make run` builds a development version. A released version answers with its number (for example, `1.40.0`).
 
-## Step 2: List Machines
+## Step 2: List the Machines
 
-Now let's try to fetch data. The `/v1/machines` endpoint lists all active machines (assets) registered with the server.
+The `/v1/machines` endpoint lists all the active machines (assets):
 
 ```bash
 curl http://localhost:8080/v1/machines
 ```
 
-**Expected Response (Empty):**
+**Response of a new server:**
 
-If you just started the server with a fresh database, the list will be empty:
+The database is new, so the list is empty:
 
 ```json
 []
 ```
 
-**Expected Response (With Data):**
+**Response of a server with data:**
 
-If you have agents reporting data, the response will look like this:
+If agents send data to the server, the response looks like this:
 
 ```json
 [
@@ -72,14 +68,14 @@ If you have agents reporting data, the response will look like this:
 ]
 ```
 
-`begin_time` is when the server first heard from the machine.
+`begin_time` is the time of the first data from the machine.
 
-## Step 3: Filtering Results
+## Step 3: Filter the Results
 
-You can filter machines by Operating System or Agent Version using query parameters. The value must be exactly what the
-agent reported, with spaces encoded as `%20`.
+You can filter the machines by operating system (`os`) or by agent version (`agent_version`). Use the exact value that
+the agent reported. Write each space as `%20`.
 
-Example: Filter by OS
+For example, to filter by operating system:
 
 ```bash
 curl "http://localhost:8080/v1/machines?os=AlmaLinux%209.4"
@@ -87,11 +83,11 @@ curl "http://localhost:8080/v1/machines?os=AlmaLinux%209.4"
 
 ## Summary
 
-You have successfully:
+In this tutorial:
 
-1. Connected to the API.
-2. Retrieved the server version.
-3. Queried the machines list.
+1. You connected to the API.
+2. You got the server version.
+3. You got the list of machines.
 
-For a complete list of available endpoints, visit the Swagger documentation at:
+For all the endpoints, see the Swagger documentation at
 [http://localhost:8080/swagger/index.html](http://localhost:8080/swagger/index.html)

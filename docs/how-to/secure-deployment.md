@@ -1,34 +1,31 @@
 # How to Configure a Secure Deployment
 
-In production, place the Txlog server behind a reverse proxy (like HAProxy,
-Nginx, or Traefik) that handles TLS termination. The server itself only speaks
-HTTP.
+In production, put Txlog Server behind a reverse proxy that uses TLS (for example, HAProxy, Nginx or Traefik). The
+server itself uses only HTTP.
 
-## Keep Secure Cookies On
+## Keep the Secure Cookies
 
-The server marks its cookies as `Secure`, so browsers never send them over
-unencrypted HTTP. Only debug mode turns this off, to allow local tests over
-HTTP.
+The server gives its cookies the `Secure` attribute. With this attribute, a browser does not send the cookies on an HTTP
+connection. Only the debug mode removes the attribute, for local tests.
 
-Leave `GIN_MODE` unset in production, or set it explicitly:
+In production, do not set `GIN_MODE`, or set it to this value:
 
 ```bash
 GIN_MODE=release
 ```
 
 > [!IMPORTANT]
-> With `Secure` cookies, users must reach the server through `https://`. Over
-> plain HTTP the browser discards the session cookie and the sign-in appears to
-> do nothing.
+> Users must open the server through `https://`. On an HTTP connection, the browser rejects the session cookie. The user
+> then cannot sign in, and the page does not show an error.
 
-## Reverse Proxy Configuration
+## Configure the Reverse Proxy
 
-The proxy only has to terminate TLS and forward the requests. The server does
-not read `X-Forwarded-*` headers, so the client address in its logs is the
-proxy's. Keep the proxy's access log if you need the original one.
+The proxy must receive the TLS connections and send the requests to the server.
 
-If you use OIDC, `OIDC_REDIRECT_URL` must be the public address, such as
-`https://txlog.company.com/auth/callback`.
+The server does not read the `X-Forwarded-*` headers. As a result, its log shows the address of the proxy and not the
+address of the client. To know the address of the client, keep the access log of the proxy.
+
+If you use OIDC, set `OIDC_REDIRECT_URL` to the public address (for example, `https://txlog.company.com/auth/callback`).
 
 ### HAProxy Example
 
@@ -58,18 +55,10 @@ server {
 }
 ```
 
-## Internal TLS Verification
+## TLS Connections to Identity Providers
 
-The server communicates with external Identity Providers (OIDC or LDAP) to
-authenticate users. To prevent Man-In-The-Middle (MITM) attacks, the Txlog
-server **strictly enforces TLS certificate verification** for all outbound
-authentication connections.
+The server connects to an OIDC provider or an LDAP server to authenticate users. It always examines the TLS certificate
+of these connections. You cannot disable this.
 
-- There are no "skip verify" bypass flags available in the configuration.
-- If your internal LDAP or OIDC server uses a self-signed certificate or a
-  private Certificate Authority (CA), you must add that CA to the trusted
-  certificate store of the operating system or container running the Txlog
-  server.
-
-If the CA is not trusted by the host running Txlog, authentication will fail
-with a certificate validation error.
+If the provider uses a private CA or a self-signed certificate, the authentication fails with a certificate error. To
+correct this, add the certificate to the trusted certificates of the Txlog Server host or container.

@@ -1,20 +1,20 @@
 # How to Configure OIDC Authentication
 
-This guide explains how to configure OpenID Connect (OIDC) authentication for the Txlog Server. This allows users to log
-in using your existing identity provider (e.g., Google, Keycloak, Okta).
+This guide shows how to configure OpenID Connect (OIDC) authentication for Txlog Server. Then users can sign in with
+your identity provider (for example, Google, Keycloak or Okta).
 
 ## Prerequisites
 
-- An OIDC Identity Provider (IdP).
-- A Client ID and Client Secret from your IdP.
-- The Redirect URL registered in your IdP: `https://<your-server-domain>/auth/callback` (or
-  `http://localhost:8080/auth/callback` for local dev).
+- You have an OIDC identity provider.
+- You have a client ID and a client secret from the provider.
+- The provider has the redirect URL of your server: `https://<your-server-domain>/auth/callback`. For local development,
+  the URL is `http://localhost:8080/auth/callback`.
 
 ## Configuration Steps
 
-1. **Open your `.env` file** (or configure environment variables in your deployment).
+1. Open your `.env` file (or the configuration of your deployment).
 
-2. **Set the OIDC variables**:
+2. Set the OIDC variables:
 
    ```bash
    # The base URL of your Identity Provider
@@ -30,26 +30,29 @@ in using your existing identity provider (e.g., Google, Keycloak, Okta).
    OIDC_REDIRECT_URL=http://localhost:8080/auth/callback
    ```
 
-   > [!IMPORTANT] Txlog Server always verifies the TLS certificate of the `OIDC_ISSUER_URL`. Ensure your provider's
-   > certificate is valid and trusted by the Txlog Server host. Insecure/skip-verify modes are not supported for
-   > security reasons.
+   > [!IMPORTANT]
+   > Txlog Server always examines the TLS certificate of the `OIDC_ISSUER_URL`. You cannot disable this. Make sure that
+   > the certificate is valid and that the Txlog Server host trusts it.
 
-3. **Restart the Server**.
+3. Restart the server.
 
-4. **Verify**:
-   - Go to the login page (`/login`).
-   - You should see a "Login with OIDC" (or similar) button.
-   - Click it to start the authentication flow.
+4. Open the sign-in page (`/login`).
 
-## Accounts that also sign in through LDAP
+5. Click the OIDC button and sign in.
 
-A user is recognized by the provider's subject (`sub`). On a first OIDC sign-in, an existing account with the same
-email (for example one created by LDAP) is taken over only when the provider marks the email as verified
-(`email_verified`). Otherwise the sign-in fails with "email not verified", so that nobody can claim another user's
-account by typing their address at a provider that does not check it.
+## Accounts That Also Sign In Through LDAP
+
+The server identifies an OIDC user by the subject (`sub`) from the provider.
+
+On the first OIDC sign-in, an account with the same email can exist (for example, from LDAP). The server links the user
+to this account only if the provider marks the email as verified (`email_verified`). If not, the sign-in fails and the
+page shows that the provider did not verify the email.
+
+This rule protects the accounts. Without it, a person can enter the email of a different user at a provider that does
+not verify it.
 
 ## Troubleshooting
 
-- **"Issuer URL mismatch"**: Ensure `OIDC_ISSUER_URL` exactly matches the `issuer` field in your IdP's discovery
-  document (`/.well-known/openid-configuration`).
-- **"Redirect URI mismatch"**: Ensure `OIDC_REDIRECT_URL` is exactly the same as registered in the IdP.
+- **"Issuer URL mismatch"**: Make sure that `OIDC_ISSUER_URL` is the same as the `issuer` field in the discovery
+  document of the provider (`/.well-known/openid-configuration`).
+- **"Redirect URI mismatch"**: Make sure that `OIDC_REDIRECT_URL` is the same as the URL in the provider.

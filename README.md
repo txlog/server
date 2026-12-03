@@ -127,13 +127,13 @@ spec:
 
 ## Image Signature Verification
 
-All Docker images from v1.19.1 and above published to `ghcr.io/txlog/server` are
-digitally signed using [Cosign](https://github.com/sigstore/cosign) from the
-[Sigstore](https://www.sigstore.dev/) project. This ensures the authenticity and
-integrity of the images you pull.
+The Docker images on `ghcr.io/txlog/server` have a digital signature from v1.19.1.
+The signature comes from [Cosign](https://github.com/sigstore/cosign), a tool of the
+[Sigstore](https://www.sigstore.dev/) project. With the signature, you can make sure
+that an image is authentic and that nobody changed it.
 
 <details>
-<summary>Verifying an Image</summary>
+<summary>Verify an Image</summary>
 
 ```bash
 cosign verify \
@@ -141,7 +141,7 @@ cosign verify \
   ghcr.io/txlog/server:latest
 ```
 
-Or, if you have cloned this repository:
+If you have a clone of this repository, you can also use:
 
 ```bash
 cosign verify \
@@ -149,13 +149,13 @@ cosign verify \
   ghcr.io/txlog/server:latest
 ```
 
-A successful verification will display the image digest and signature details.
-If the signature is invalid or missing, `cosign` will return an error.
+If the signature is correct, `cosign` shows the digest of the image and the details of
+the signature. If the signature is incorrect or missing, `cosign` shows an error.
 </details>
 
 ## Development
 
-To make changes on this project, you need:
+To change this project, install or create these items:
 
 <details>
 <summary>Golang</summary>
@@ -231,8 +231,8 @@ LDAP_GROUP_FILTER=(member=%s)
 <details>
 <summary>UI & CSS</summary>
 
-The UI uses [Kumo UI](https://kumo-ui.com/) and [Tailwind CSS v4](https://tailwindcss.com/) compiled via `npm`.
-Ensure you have `npm` installed, and run:
+The UI uses [Kumo UI](https://kumo-ui.com/) and [Tailwind CSS v4](https://tailwindcss.com/).
+Install `npm`, and then run:
 
 ```bash
 npm install
@@ -246,64 +246,56 @@ The source CSS is in `static/css/input.css`. The compiled output is `static/css/
 
 Txlog Server supports these authentication modes:
 
-1. **No Authentication** (Default): If neither OIDC nor LDAP is configured, the
-   server runs without authentication
-2. **OIDC Authentication**: Configure OIDC environment variables to enable
-   OpenID Connect authentication
-3. **LDAP Authentication**: Configure LDAP environment variables to enable LDAP
-   authentication
-4. **Both OIDC and LDAP**: Both can be enabled simultaneously, allowing users to
-   choose their preferred authentication method
+1. **No authentication** (default): Do not set the OIDC variables or the LDAP
+   variables.
+2. **OIDC authentication**: Set the OIDC variables.
+3. **LDAP authentication**: Set the LDAP variables.
+4. **OIDC and LDAP**: Set all the variables. Users then select the method when they
+   sign in.
 
 <details>
 <summary>LDAP Configuration Details</summary>
 
-- **LDAP_HOST** (Required): LDAP server hostname
+- **LDAP_HOST** (mandatory): LDAP server hostname
 - **LDAP_PORT**: LDAP server port (default: 389 for LDAP, 636 for LDAPS)
-- **LDAP_USE_TLS**: Enable TLS connection (default: false)
-- **LDAP_BIND_DN** (Optional): Distinguished Name for service account bind
-  - **Not required** if your LDAP allows anonymous searches
-  - **Recommended** for Active Directory and restricted LDAP servers
-- **LDAP_BIND_PASSWORD** (Optional): Password for service account
-- **LDAP_BASE_DN** (Required): Base DN for user searches
-- **LDAP_USER_FILTER**: LDAP filter for finding users (default: `(uid=%s)`,
-  where %s is replaced with username)
-- **LDAP_ADMIN_GROUP**: DN of the admin group (users in this group have full
-  admin access)
-- **LDAP_VIEWER_GROUP**: DN of the viewer group (users in this group have
-  read-only access)
-- **LDAP_GROUP_FILTER**: LDAP filter for checking group membership (default:
-  `(member=%s)`, where %s is replaced with user DN)
+- **LDAP_USE_TLS**: `true` to connect with TLS (default: `false`)
+- **LDAP_BIND_DN** (optional): DN of the service account
+- **LDAP_BIND_PASSWORD** (optional): Password of the service account
+- **LDAP_BASE_DN** (mandatory): DN of the subtree that contains the users
+- **LDAP_USER_FILTER**: Filter that finds a user (default: `(uid=%s)`). The username
+  replaces `%s`.
+- **LDAP_ADMIN_GROUP**: DN of the group with full admin access
+- **LDAP_VIEWER_GROUP**: DN of the group with read-only access
+- **LDAP_GROUP_FILTER**: Filter that finds the members of a group (default:
+  `(member=%s)`). The DN of the user replaces `%s`.
 
-**Note**: At least one of `LDAP_ADMIN_GROUP` or `LDAP_VIEWER_GROUP` must be
-configured. Users must be members of at least one of these groups to
-authenticate successfully.
+**Groups**: You must set `LDAP_ADMIN_GROUP`, `LDAP_VIEWER_GROUP` or the two variables.
+Only the members of these groups can sign in.
 
-**Service Account**: `LDAP_BIND_DN` and `LDAP_BIND_PASSWORD` are **optional**.
-If not provided, the server will:
+**Service account**: If you do not set `LDAP_BIND_DN` and `LDAP_BIND_PASSWORD`:
 
-- Use anonymous bind for user searches (works with OpenLDAP)
-- Use the authenticated user's session for group membership checks
-- Active Directory typically **requires** a service account
+- The server searches for users with an anonymous bind. This works with OpenLDAP.
+- The server reads the groups with the session of the user.
+
+Active Directory usually refuses anonymous searches. In this case, you must use a
+service account.
 
 </details>
 
 ### Development commands
 
-The `Makefile` contains all the necessary commands for development. You can run
-`make` to view all options.
+The `Makefile` has the commands for development. To see all the commands, run `make`.
 
-- `make run`: start the development server with hot-reload (Air)
+- `make run`: start the development server with Air
 - `make css`: build the Tailwind CSS (minified)
-- `make build`: build a production-ready binary (rebuilds CSS first)
-- `make clean`: remove compiled binaries and packages
-- `make doc`: write the swagger documentation based on method comments
+- `make build`: build the CSS and the production binary
+- `make clean`: remove the binaries
+- `make doc`: generate the Swagger documentation from the comments in the code
 
-Air is configured to rebuild the Tailwind CSS automatically before each Go build,
-so `make run` is all you need — CSS is regenerated whenever you change templates.
+When you change a file, Air builds the CSS and the server again.
 
-The server will run at <http://localhost:8080> and the Swagger docs at
-<http://localhost:8080/swagger/index.html>.
+The address of the server is <http://localhost:8080>. The address of the Swagger
+documentation is <http://localhost:8080/swagger/index.html>.
 
 ## Contributing
 

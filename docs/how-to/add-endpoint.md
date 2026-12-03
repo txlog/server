@@ -1,26 +1,19 @@
 # How to Add a New Endpoint
 
-This guide explains the standard workflow for adding a new API endpoint to the Txlog Server.
+This guide shows how to add an API endpoint to Txlog Server. The example is an endpoint with the name "ping".
 
-## Workflow
+## Step 1: Define the Route
 
-1. **Define the Route**: Open `main.go` and add the route definition.
-2. **Create the Controller**: Create a new function in `controllers/` (or `controllers/api/v1/`).
-3. **Implement Logic**: Write the business logic, accessing the database if needed.
-4. **Add Swagger Comments**: Document the endpoint for Swagger generation.
-
-## Example: Adding a "Ping" Endpoint
-
-### 1. Define Route (`main.go`)
+Open `main.go` and add the route:
 
 ```go
 // In main.go, inside the v1Group block:
 v1Group.GET("/ping", v1API.GetPing())
 ```
 
-### 2. Create Controller (`controllers/api/v1/ping_controller.go`)
+## Step 2: Create the Controller
 
-Create a new file `controllers/api/v1/ping_controller.go`:
+Create the file `controllers/api/v1/ping_controller.go`. Write the handler, with comments for the Swagger documentation:
 
 ```go
 package v1
@@ -48,17 +41,17 @@ func GetPing() gin.HandlerFunc {
 }
 ```
 
-### 3. Update Documentation
+## Step 3: Update the Documentation
 
-Run the make command to regenerate Swagger docs:
+Generate the Swagger documentation again:
 
 ```bash
 make doc
 ```
 
-### 4. Test
+## Step 4: Test the Endpoint
 
-Run the server and call the endpoint:
+Start the server and call the endpoint:
 
 ```bash
 curl http://localhost:8080/v1/ping

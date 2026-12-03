@@ -1,41 +1,37 @@
 # How to Search and Filter Assets
 
-This guide explains how to use the search and filtering capabilities in the Txlog Server dashboard to quickly locate
-specific assets and identify stale or inactive systems.
+This guide shows how to find assets on the **Assets** page of the dashboard.
 
-## 🛠️ How-to: Finding Specific Assets
+## Search for an Asset
 
-### Basic Search
-
-1. Navigate to the **Assets** page from the main dashboard.
-2. In the search bar at the top, type part of the **hostname**, or the whole **Machine ID**, of the asset you're looking
-   for. Use `*` for text you don't know, as in `web*prod`.
+1. Open the **Assets** page.
+2. In the search bar, enter a part of the **hostname**, or the full **Machine ID**.
 3. Press **Enter** or click the search icon.
 
-### Using Quick Filters
+The character `*` replaces any text. For example, `web*prod` finds `web-01-prod`.
 
-You can use the toggle icons next to the search bar for immediate filtering:
+## Use the Filter Buttons
 
-- **Needs restart**: Shows only assets that must be restarted after updates. They also have a pulsing dot on their OS
-  icon.
-- **Inactive**: Shows only assets that haven't sent data in the last 15 days.
+There are two buttons adjacent to the search bar:
 
-Both can be combined with a search, and they are part of the page address (`/assets?restart=true&inactive=true`), so you
-can bookmark them.
+- **Restart**: Shows only the assets that you must restart. These assets also have a dot on the OS icon.
+- **Inactive**: Shows only the assets that did not send data in the last 15 days.
 
----
+You can use the two buttons together, and with a search. The filters are part of the page address
+(`/assets?restart=true&inactive=true`), so you can save them as a bookmark.
 
-## 📖 Reference: Search Keywords
+## Search Keywords
 
-Keywords in the search bar filter by [topology](configure-topology-templates.md):
+These keywords filter the assets by [topology](configure-topology-templates.md):
 
-| Keyword | Description                                                           | Example           |
-| :------ | :-------------------------------------------------------------------- | :---------------- |
-| `env:`  | Assets of an environment, by its display name or match value.         | `env:production`  |
-| `svc:`  | Assets of a service, by its display name or match value.              | `svc:api-gateway` |
-| `pod:`  | Assets of a pod.                                                      | `pod:01`          |
+| Keyword | Result                                                                 | Example           |
+| :------ | :--------------------------------------------------------------------- | :---------------- |
+| `env:`  | The assets of an environment. Use its display name or its match value. | `env:production`  |
+| `svc:`  | The assets of a service. Use its display name or its match value.      | `svc:api-gateway` |
+| `pod:`  | The assets of a pod.                                                   | `pod:01`          |
 
-A keyword's value ends at the first space. For a display name with spaces, use the match value instead.
+The value of a keyword ends at the first space. If a display name contains a space, use the match value.
 
-> [!TIP] You can combine text with keywords. For example, searching `web env:production` finds the assets of the
-> production environment with `web` in their hostname.
+> [!TIP]
+> You can use text and keywords together. For example, `web env:production` finds the assets of the production
+> environment that have `web` in their hostname.

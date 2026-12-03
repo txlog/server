@@ -1,15 +1,14 @@
-# OSV Integration Explained
+# OSV Integration
 
-The Txlog server integrates tightly with the **Open Source Vulnerabilities (OSV)** database schema distributed by Google
-via `api.osv.dev`, providing real-time data on vulnerabilities affecting packages installed across your fleet.
+Txlog Server gets vulnerability data from the **Open Source Vulnerabilities (OSV)** database of Google, at
+`api.osv.dev`. It uses this data for the packages of all your servers.
 
-This document details how vulnerability records are queried, parsed, and assigned severity scores, with particular
-attention to how each Linux distribution is mapped to its correct OSV ecosystem.
+This document explains how the server queries OSV, and how it calculates the severity and the score of each advisory.
 
-## Ecosystem Isolation by Distribution
+## One Ecosystem for Each Distribution
 
-The OSV database maintains **separate advisory databases** for each Linux distribution. Each distribution publishes its
-own security advisories with distinct identifiers:
+OSV has a **different advisory database** for each Linux distribution. Each distribution has its own advisory
+identifiers:
 
 | Distribution             | OSV Ecosystem         | Advisory Prefix | Example          |
 | ------------------------ | --------------------- | --------------- | ---------------- |
@@ -17,77 +16,75 @@ own security advisories with distinct identifiers:
 | Rocky Linux              | `Rocky Linux:<major>` | RLSA            | `RLSA-2024:5529` |
 | Red Hat Enterprise Linux | `Red Hat:<CPE>`       | RHSA            | `RHSA-2024:5529` |
 
-### Why This Matters
+### Why the Ecosystem Is Important
 
-Package names alone are not enough to query OSV securely because standard Linux packages (e.g., `curl` or `openssl`)
-share names across entirely different ecosystems. If the server requested names without the correct ecosystem,
-vulnerabilities from the wrong distribution would appear — for example, ALSA (AlmaLinux) advisories showing up on Red
-Hat systems, or RHSA (Red Hat) advisories on AlmaLinux systems.
+Different distributions have packages with the same name (for example, `curl` and `openssl`). A query without the
+correct ecosystem gives advisories of the wrong distribution. For example, it shows an AlmaLinux advisory (ALSA) on a
+Red Hat system.
 
-### How Txlog Maps Each Distribution
+### How Txlog Finds the Ecosystem
 
-Txlog queries the `assets.os` field (e.g., `"AlmaLinux 9.4"`, `"Red Hat Enterprise Linux 9.2"`) and the
-`transaction_items.repo` field (e.g., `"baseos"`, `"appstream"`) to build the correct ecosystem identifier:
+Txlog reads two fields:
 
-1. **AlmaLinux** → `AlmaLinux:<major>` (e.g., `AlmaLinux:9`)
-2. **Rocky Linux** → `Rocky Linux:<major>` (e.g., `Rocky Linux:9`)
-3. **Red Hat / CentOS / Oracle Linux** → `Red Hat:enterprise_linux:<major>::<channel>` (e.g.,
+- `assets.os` (for example, `"AlmaLinux 9.4"`).
+- `transaction_items.repo` (for example, `"baseos"`).
+
+Then it makes the ecosystem identifier:
+
+1. **AlmaLinux** → `AlmaLinux:<major>` (for example, `AlmaLinux:9`)
+2. **Rocky Linux** → `Rocky Linux:<major>` (for example, `Rocky Linux:9`)
+3. **Red Hat / CentOS / Oracle Linux** → `Red Hat:enterprise_linux:<major>::<channel>` (for example,
    `Red Hat:enterprise_linux:9::baseos`)
 
-The Red Hat ecosystem in OSV uses CPE-based identifiers that include a repository channel suffix (`baseos`, `appstream`,
-or `crb`). Txlog derives the correct channel from the `repo` column in `transaction_items`, and
-looks a package up in all three when the repository name does not say.
+The Red Hat identifiers end with a repository channel: `baseos`, `appstream` or `crb`. Txlog gets the channel from the
+`repo` column of `transaction_items`. If the repository name does not show the channel, Txlog queries the three
+channels.
 
-CentOS and Oracle Linux do not have their own ecosystems in OSV and return `"Invalid ecosystem"` when queried directly.
-Since they are binary-compatible with RHEL, Txlog maps them to the Red Hat advisories (RHSA) as the closest match.
+OSV has no ecosystem for CentOS and Oracle Linux, and it answers `"Invalid ecosystem"` to such a query. These
+distributions are binary-compatible with RHEL. For this reason, Txlog uses the Red Hat advisories (RHSA) for them.
 
-## The Two-Tier Querying System
+## The Two Query Steps
 
-Google OSV's Batch API (`/v1/querybatch`) optimizes traffic but severely limits semantic data payload by truncating
-fields like summary and description vectors within arrays. To ensure precise mapping while keeping requests fast:
+The batch API of OSV (`/v1/querybatch`) is fast, but its answers do not contain all the fields. For this reason, the
+update job has two steps.
 
-### 1. The Lightning Batch (The `POST` phase)
+### 1. The Batch Query (`POST`)
 
-The scheduled job queries a collection of up to 500 combinations in a single `POST` request to
-`api.osv.dev/v1/querybatch`. Since this request strips metadata like `Summary`, `Details`, and the inner array block
-(`vuln.Affected`), Txlog strictly uses the index order returned by Google to know which package matched which resulting
-advisory list.
+The job sends a maximum of 500 package builds in one `POST` request to `api.osv.dev/v1/querybatch`. The answer has only
+the identifiers of the advisories, in the order of the packages in the request. Txlog uses this order to connect each
+package to its advisories.
 
-### 2. The Detailed Fallback (The `GET` phase)
+### 2. The Detail Query (`GET`)
 
-As the engine iterates over the batches, it builds a local, in-memory **RAM Cache**.
+The job keeps in memory the advisories that it read. If an advisory is not in memory, the job gets the full record from
+`api.osv.dev/v1/vulns/[ID]`. The full record has the summary and the severity data. The job keeps this record in memory
+until it ends.
 
-If an advisory (e.g., `ALSA-2022:1988` for AlmaLinux, `RHSA-2022:1988` for Red Hat, or `RLSA-2022:1988` for Rocky Linux)
-returned from the batch doesn't exist in the Go RAM Cache from past iterations, the engine initiates an isolated `GET`
-to `api.osv.dev/v1/vulns/[ID]`. This fetches the full un-truncated JSON schema containing full `Summary` strings needed
-for accurate severity extraction. The data is cached locally for the rest of the scan.
+## Severity and Score
 
-## Severity and Score Extraction
+Txlog has three sources for the severity and the CVSS score.
 
-Txlog uses a multi-tier approach to determine severity and CVSS scores:
+### 1. CVSS Vector
 
-### 1. CVSS Vector Parsing
+If the OSV record has a CVSS 3.x vector in `severity[]`, Txlog calculates an approximate CVSS base score. It uses the
+components of the vector (AV, AC, PR, UI, S, C, I, A).
 
-When the OSV record includes a `severity[]` array with a CVSS 3.x vector string, Txlog computes an approximate CVSS base
-score from the vector components (AV, AC, PR, UI, S, C, I, A).
+### 2. Severity from the Distribution
 
-### 2. Distribution-Specific Severity
+AlmaLinux and Rocky Linux write a severity in the `database_specific.severity` field, such as `"Important"` or
+`"Moderate"`. If this field has a value, Txlog uses it as the severity. If not, Txlog gets the severity from the CVSS
+score.
 
-The `database_specific.severity` field is used as a primary source for distributions like AlmaLinux and Rocky Linux,
-which include labels such as `"Important"`, `"Critical"`, `"Moderate"`, or `"Low"`.
+### 3. Words in the Text
 
-### 3. Text-Based Fallback
+If the record has neither of these, Txlog looks for a severity word in the `summary` and `details` fields. It looks only
+for full words. As a result, "overflow" does not match "LOW".
 
-When neither structured severity data nor CVSS vectors are available, Txlog looks for whole-word keywords in the
-`summary` and `details` fields (so "overflow" does not match "LOW"). Since RHEL-family advisories prepend summary
-strings with severity keywords, these are mapped to standard labels:
+- **"CRITICAL"** → `CRITICAL` (CVSS score: 9.5)
+- **"IMPORTANT"** or **"HIGH"** → `HIGH` (CVSS score: 8.0)
+- **"MODERATE"** or **"MEDIUM"** → `MEDIUM` (CVSS score: 5.5)
+- **"LOW"** → `LOW` (CVSS score: 3.0)
 
-- **"CRITICAL"** → `CRITICAL` (Synthetic CVSS Score: 9.5)
-- **"IMPORTANT"** or **"HIGH"** → `HIGH` (Synthetic CVSS Score: 8.0)
-- **"MODERATE"** or **"MEDIUM"** → `MEDIUM` (Synthetic CVSS Score: 5.5)
-- **"LOW"** → `LOW` (Synthetic CVSS Score: 3.0)
+If the text has none of these words, the severity is `UNKNOWN` and the score is 0.0.
 
-If no keyword is matched, it defaults to `UNKNOWN` (0.0).
-
-With these extracted values stored in the database, Txlog successfully renders Risk Mitigated charts and Severity
-trackers on the dashboard.
+The dashboard uses the severity and the score in its security charts.

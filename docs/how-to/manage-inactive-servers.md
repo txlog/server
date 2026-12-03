@@ -1,51 +1,35 @@
-# How to Manage and Clean Inactive Servers
+# How to Remove Inactive Servers
 
-Over time, as infrastructure scales, servers are decommissioned, re-imaged, or
-retired. If these servers are not properly cleaned up, they will continue to
-appear in the dashboard and skew your vulnerability and package distribution
-metrics.
+When you decommission a server, its asset stays in the dashboard. Old assets make the vulnerability and package data
+incorrect. Txlog Server can remove all inactive assets in one operation.
 
-Txlog provides a built-in mechanism to bulk-remove servers that have stopped
-reporting data.
+## When to Use This Operation
 
-## When to Use This Feature
+- You moved workloads and deleted the old virtual machines.
+- The dashboard shows many inactive assets.
+- You want to delete the data of servers that do not exist, to free database space.
 
-You should use the inactive asset cleanup when:
+## Remove the Inactive Assets
 
-- You have recently migrated workloads and terminated old VMs.
-- Your dashboard shows a high number of "Inactive" or "Stale" assets.
-- You want to free up database storage by deleting historical transaction data
-  for servers that no longer exist.
+An asset is inactive if it did not send data (an execution or a transaction) in the last **15 days**.
 
-## Performing the Cleanup
-
-The cleanup operation identifies any active asset that has not sent data (an
-execution or a transaction) in the last **15 days**.
-
-To perform the cleanup:
-
-1. Log in to the **Administration Panel**.
-2. Open the **Housekeeping** section.
-3. Under **Cleanup Inactive Assets**, check how many assets are currently
-   considered inactive.
-4. Click the **Cleanup** button and confirm.
-
-> [!CAUTION] **Data Destruction:** This operation is irreversible. It deletes
-> everything in a single database transaction. When an inactive server is
-> deleted, all of its associated data is permanently removed, including:
+> [!CAUTION]
+> You cannot undo this operation. It permanently deletes all the data of each inactive asset:
 >
-> - Its entry in the `assets` table.
-> - All historical `executions` (logs of when it checked in).
-> - All `transactions` (logs of DNF/YUM package updates).
-> - All `transaction_items` (the specific packages installed or removed).
+> - the row in the `assets` table
+> - the `executions`
+> - the `transactions`
+> - the `transaction_items`.
 
-## Automatic Re-Enrollment
+1. Open the **Admin Panel** (`/admin`).
+2. Open the **Housekeeping** section.
+3. Under **Cleanup Inactive Assets**, read the number of inactive assets.
+4. Click the **Cleanup** button.
+5. Accept the confirmation message.
 
-If a server is accidentally deleted because it was offline for more than 15 days
-(e.g., a laptop that was powered off during a vacation), there is no need to
-manually intervene on the agent side.
+## If You Remove an Asset by Mistake
 
-As soon as the server comes back online and the agent runs its next scheduled
-task, it will send a new execution payload to the Txlog server. The server will
-treat it as a newly enrolled asset, create a new record, and begin tracking its
-packages and vulnerabilities from scratch.
+A server that was off for more than 15 days can still be in use. You do not have to change the agent on that server.
+
+When the agent runs again, it sends data to the Txlog server. The server then creates a new asset. The old history of
+the asset does not come back.

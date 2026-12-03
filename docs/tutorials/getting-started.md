@@ -1,11 +1,11 @@
 # Getting Started with Txlog Server
 
-This tutorial will guide you through setting up the Txlog Server development environment on your local machine. By the
-end of this guide, you will have a running server connected to a local database, ready to receive data.
+In this tutorial, you install the Txlog Server development environment on your computer. At the end, you have a server
+that uses a local database and can receive data.
 
 ## Prerequisites
 
-Before you begin, ensure you have the following installed:
+Install these tools first:
 
 - **Go** (version 1.27 or higher)
 - **Node.js** and **npm** (to build the CSS)
@@ -15,7 +15,7 @@ Before you begin, ensure you have the following installed:
 
 ## Step 1: Clone the Repository
 
-First, clone the repository to your local machine:
+Clone the repository to your computer:
 
 ```bash
 git clone https://github.com/txlog/server.git
@@ -24,9 +24,9 @@ cd server
 
 ## Step 2: Start the Database
 
-Txlog Server requires a PostgreSQL database. The easiest way to run one for development is using Docker.
+Txlog Server uses a PostgreSQL database. For development, you can run PostgreSQL in a Docker container.
 
-Run the following command to start a Postgres container:
+Run this command to start the container:
 
 ```bash
 docker run -d --name txlog-postgres \
@@ -39,14 +39,14 @@ docker run -d --name txlog-postgres \
 
 This command:
 
-- Starts a container named `txlog-postgres`.
-- Sets the user, password, and database name to `txlog` (and password `secret`).
-- Exposes port `5432` locally.
+- Starts a container with the name `txlog-postgres`.
+- Sets the user and the database name to `txlog`, and the password to `secret`.
+- Opens port `5432` on your computer.
 
 ## Step 3: Configure the Environment
 
-Create a `.env` file in the root of the project to configure the server. You can copy the following configuration, which
-matches the database we just started:
+Create a `.env` file in the root directory of the project. Copy this configuration, which connects to the database of
+step 2:
 
 ```bash
 # Server Configuration
@@ -70,13 +70,17 @@ CRON_STATS_EXPRESSION=0 * * * *
 CRON_OSV_EXPRESSION=0 4 * * *
 ```
 
-> **Note**: We set `PGSQL_SSLMODE=disable` because the standard Postgres Docker image does not have SSL configured by
-> default.
+> **Note**: The value of `PGSQL_SSLMODE` is `disable` because the Postgres Docker image does not use SSL by default.
 
 ## Step 4: Install Dependencies and Tools
 
-The project uses `air` for live reloading, `swag` for API documentation and Tailwind CSS for the dashboard. Install them
-using the provided commands:
+The project uses these tools:
+
+- `air` builds and starts the server again when a file changes.
+- `swag` generates the API documentation.
+- Tailwind CSS makes the styles of the dashboard.
+
+Install them with these commands:
 
 ```bash
 # Install Air (for live reload)
@@ -91,14 +95,13 @@ npm install
 
 ## Step 5: Run the Server
 
-Now you are ready to start the server. Use the `make run` command, which uses `air` to watch for file changes and
-restart the server automatically.
+Start the server. `make run` uses `air`, so the server restarts when you change a file.
 
 ```bash
 make run
 ```
 
-You should see output indicating the server has started:
+The output shows that the server started:
 
 ```text
 ...
@@ -109,16 +112,15 @@ time=... level=INFO msg="No authentication configured - API endpoints accessible
 [GIN-debug] Listening and serving HTTP on :8080
 ```
 
-## Step 6: Verify Installation
+## Step 6: Open the Dashboard
 
-Open your web browser and navigate to:
+Open this address in your browser:
 
 [http://localhost:8080](http://localhost:8080)
 
-You should see the Txlog Server dashboard. Since this is a fresh database, it will be empty, but it confirms the
-application is running and connected to the database.
+The browser shows the Txlog Server dashboard. The dashboard is empty because the database is new.
 
 ---
 
-**Next Steps**: Now that your server is running, check out the [Your First API Request](first-api-request.md) tutorial
-to learn how to interact with it programmatically.
+**Next step**: To learn how to use the API of your server, do the [Your First API Request](first-api-request.md)
+tutorial.

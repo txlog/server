@@ -1,35 +1,33 @@
 # LDAP Error Codes
 
-The result codes an LDAP directory returns, what each one means for Txlog
-Server, and which setting to look at. For the settings themselves see the
-[LDAP configuration reference](ldap-configuration.md).
+This document lists the result codes of an LDAP directory, their meaning for Txlog Server and the settings to examine.
+For the settings, see the [LDAP configuration reference](ldap-configuration.md).
 
-## Code summary
+## Code Summary
 
-| Code | Name                   | What it means                        | Where to look                                 |
-| ---- | ---------------------- | ------------------------------------ | --------------------------------------------- |
-| 0    | Success                | The operation worked                 | -                                             |
-| 32   | No Such Object         | A DN does not exist                  | `LDAP_BASE_DN`, `LDAP_BIND_DN`, the group DNs |
-| 34   | Invalid DN Syntax      | A DN is malformed                    | Missing or stray commas in a DN               |
-| 49   | Invalid Credentials    | A bind was refused                   | The password, or a locked account             |
-| 50   | Insufficient Access    | The bound identity may not read that | The service account's ACLs                    |
-| 52   | Unavailable            | The server is not answering          | `LDAP_HOST`, `LDAP_PORT`, firewall            |
-| 53   | Unwilling to Perform   | The server refuses the operation     | Server policy, e.g. plaintext binds           |
-| 65   | Object Class Violation | The entry breaks the schema          | The directory's schema                        |
+| Code | Name                   | Meaning                             | What to examine                               |
+| ---- | ---------------------- | ----------------------------------- | --------------------------------------------- |
+| 0    | Success                | The operation was successful        | -                                             |
+| 32   | No Such Object         | A DN does not exist                 | `LDAP_BASE_DN`, `LDAP_BIND_DN`, the group DNs |
+| 34   | Invalid DN Syntax      | A DN has incorrect syntax           | The commas and spaces in the DN               |
+| 49   | Invalid Credentials    | The directory refused a bind        | The password, or a locked account             |
+| 50   | Insufficient Access    | The account cannot read the data    | The ACLs of the service account               |
+| 52   | Unavailable            | The directory does not answer       | `LDAP_HOST`, `LDAP_PORT`, firewall            |
+| 53   | Unwilling to Perform   | The directory refuses the operation | The policy of the directory                   |
+| 65   | Object Class Violation | The entry does not obey the schema  | The schema of the directory                   |
 
 ## Code 32: No Such Object
 
-By far the most common. It means one of the DNs in your configuration points at
-something that is not there. Four settings can produce it, and the log line the
-code appears in says which:
+This is the most common code. One of the DNs in your configuration does not exist. Find the log line that contains the
+code:
 
-| Log message                                   | Wrong DN                 | Variable                                  |
-| --------------------------------------------- | ------------------------ | ----------------------------------------- |
-| `Login failed (ldap_bind_error): ...`         | Bind DN                  | `LDAP_BIND_DN`                            |
-| `LDAP search failed: ...`                     | Base DN                  | `LDAP_BASE_DN`                            |
-| `Failed to check membership of <group>: ...`  | The group it names       | `LDAP_ADMIN_GROUP` or `LDAP_VIEWER_GROUP` |
+| Log message                                  | Wrong DN                 | Variable                                  |
+| -------------------------------------------- | ------------------------ | ----------------------------------------- |
+| `Login failed (ldap_bind_error): ...`        | Bind DN                  | `LDAP_BIND_DN`                            |
+| `LDAP search failed: ...`                    | Base DN                  | `LDAP_BASE_DN`                            |
+| `Failed to check membership of <group>: ...` | The group in the message | `LDAP_ADMIN_GROUP` or `LDAP_VIEWER_GROUP` |
 
-Then confirm the DN exists, using the same credentials the server uses:
+Then make sure that the DN exists. Use the same credentials as the server:
 
 ```bash
 # Does the base DN exist?
@@ -42,20 +40,22 @@ ldapsearch -x -H ldap://ldap.example.com:389 -b "cn=readonly,dc=example,dc=com" 
 ldapsearch -x -H ldap://ldap.example.com:389 -b "cn=admins,ou=groups,dc=example,dc=com" -s base
 ```
 
-A base DN that exists but is *too narrow* gives the same symptom for some users
-and not others: if `LDAP_BASE_DN=ou=employees,dc=example,dc=com` but a
-contractor lives under `ou=contractors`, only the contractors fail. Search the
-whole tree to find where the user really is:
+### Only Some Users Cannot Sign In
 
-```bash
-ldapsearch -x -H ldap://ldap.example.com:389 -b "dc=example,dc=com" "(uid=john)" dn
-```
+In this case, `LDAP_BASE_DN` exists but does not contain all the users. For example, its value is
+`ou=employees,dc=example,dc=com`, but a contractor is in `ou=contractors`.
 
-Then widen `LDAP_BASE_DN` to a common ancestor.
+1. Search the full directory for the user:
+
+   ```bash
+   ldapsearch -x -H ldap://ldap.example.com:389 -b "dc=example,dc=com" "(uid=john)" dn
+   ```
+
+2. Set `LDAP_BASE_DN` to a common parent of all the users.
 
 ## Code 34: Invalid DN Syntax
 
-A DN with a missing comma or a stray space between components:
+A comma is missing in the DN, or there is an incorrect space:
 
 ```bash
 LDAP_BASE_DN=ou=users dc=example,dc=com     # wrong
@@ -64,14 +64,14 @@ LDAP_BASE_DN=ou=users,dc=example,dc=com     # right
 
 ## Code 49: Invalid Credentials
 
-The bind was refused. Which bind matters:
+The directory refused a bind. The log line shows which one:
 
-- `Login failed (ldap_bind_error)` is the service account: `LDAP_BIND_DN` or
-  `LDAP_BIND_PASSWORD` is wrong.
-- `User bind failed for <dn>` is the user's own password, or their account is
-  locked, disabled or expired in the directory.
+- `Login failed (ldap_bind_error)`: The bind of the service account failed. `LDAP_BIND_DN` or `LDAP_BIND_PASSWORD` is
+  wrong.
+- `User bind failed for <dn>`: The bind of the user failed. The password is wrong, or the directory locked, disabled or
+  expired the account.
 
-Test the service account on its own:
+To test the service account:
 
 ```bash
 ldapsearch -H ldap://ldap.example.com:389 \
@@ -81,31 +81,30 @@ ldapsearch -H ldap://ldap.example.com:389 \
 
 ## Code 50: Insufficient Access Rights
 
-The DN exists and the bind succeeded, but the bound identity may not read it.
-Usually the service account has no read access to the group subtree, so
-authentication works and authorization then fails for everyone. Grant it read
-on the groups, or use a directory-appropriate service account.
+The DN exists and the bind was successful, but the account cannot read the DN. Usually, the service account cannot read
+the group subtree. The password of each user is then correct, but no user can sign in.
+
+Give the service account read access to the groups.
 
 ## Code 52: Unavailable
 
-The server is unreachable rather than unhappy. Check connectivity from the
-Txlog Server host:
+The server cannot connect to the directory. Test the connection from the Txlog Server host:
 
 ```bash
 nc -vz ldap.example.com 389
 openssl s_client -connect ldap.example.com:636   # for LDAPS
 ```
 
-If the LDAPS handshake fails on certificate verification, the fix is to trust
-the issuing CA on the Txlog Server host. Certificate verification cannot be
-disabled.
+If the LDAPS connection fails because of the certificate, install its CA on the Txlog Server host. You cannot disable
+the certificate validation.
 
-## Diagnosing anything else
+## Other Problems
 
-1. Set `LOG_LEVEL=DEBUG` and restart. The logs then also print the base DN and
-   the expanded filter of every user search.
-2. Reproduce the failing login.
-3. Reproduce the same operation with `ldapsearch`, using the base DN and filter
-   from the log. `ldapsearch` reports the numeric result code directly.
-4. Apache Directory Studio (<https://directory.apache.org/studio/>) is worth
-   installing if you need to browse the tree visually to find the right DNs.
+1. Set `LOG_LEVEL=DEBUG` and restart the server. The log then also shows the base DN and the full filter of each user
+   search.
+2. Try to sign in again.
+3. Do the same search with `ldapsearch`. Use the base DN and the filter from the log. `ldapsearch` shows the result
+   code.
+
+To look at the directory tree and find the correct DNs, you can use Apache Directory Studio
+(<https://directory.apache.org/studio/>).

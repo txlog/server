@@ -1,15 +1,15 @@
 # Environment Variables Reference
 
-Configuration reference for Txlog Server.
+These environment variables configure Txlog Server.
 
 ## General
 
-| Variable    | Default   | Description                                                                               |
-| :---------- | :-------- | :---------------------------------------------------------------------------------------- |
-| `INSTANCE`  | -         | Name of the environment (e.g., "Production"). Displayed in UI.                            |
-| `LOG_LEVEL` | `INFO`    | Logging verbosity (`DEBUG`, `INFO`, `WARN`, `ERROR`).                                     |
+| Variable    | Default   | Description                                                                                |
+| :---------- | :-------- | :----------------------------------------------------------------------------------------- |
+| `INSTANCE`  | -         | Name of the environment (for example, "Production"). The UI shows it.                      |
+| `LOG_LEVEL` | `INFO`    | Logging verbosity (`DEBUG`, `INFO`, `WARN`, `ERROR`).                                      |
 | `GIN_MODE`  | `release` | Gin framework mode (`debug`, `release`). Cookies are marked `Secure` unless it is `debug`. |
-| `PORT`      | `8080`    | HTTP port to listen on.                                                                   |
+| `PORT`      | `8080`    | HTTP port to listen on.                                                                    |
 
 ## Database
 
@@ -24,27 +24,27 @@ Configuration reference for Txlog Server.
 
 ## Authentication (OIDC)
 
-| Variable             | Required | Description                                              |
-| :------------------- | :------- | :------------------------------------------------------- |
-| `OIDC_ISSUER_URL`    | No       | OIDC Provider URL (e.g., `https://accounts.google.com`). |
-| `OIDC_CLIENT_ID`     | No       | Client ID from provider.                                 |
-| `OIDC_CLIENT_SECRET` | No       | Client Secret from provider.                             |
-| `OIDC_REDIRECT_URL`  | No       | Callback URL (must match provider config).               |
+| Variable             | Required | Description                                                       |
+| :------------------- | :------- | :---------------------------------------------------------------- |
+| `OIDC_ISSUER_URL`    | No       | URL of the provider (for example, `https://accounts.google.com`). |
+| `OIDC_CLIENT_ID`     | No       | Client ID from provider.                                          |
+| `OIDC_CLIENT_SECRET` | No       | Client Secret from provider.                                      |
+| `OIDC_REDIRECT_URL`  | No       | Callback URL. It must be the same as in the provider.             |
 
 ## Authentication (LDAP)
 
-| Variable             | Required | Description                          |
-| :------------------- | :------- | :----------------------------------- |
-| `LDAP_HOST`          | No       | LDAP server hostname.                |
-| `LDAP_PORT`          | No       | LDAP port (`389` or `636`).          |
-| `LDAP_USE_TLS`       | No       | `true` for LDAPS.                    |
-| `LDAP_BIND_DN`       | No       | Service account DN.                  |
-| `LDAP_BIND_PASSWORD` | No       | Service account password.            |
-| `LDAP_BASE_DN`       | No       | Base DN for user search.             |
-| `LDAP_USER_FILTER`   | No       | Filter for users (e.g., `(uid=%s)`). |
-| `LDAP_ADMIN_GROUP`   | No       | DN of admin group.                   |
-| `LDAP_VIEWER_GROUP`  | No       | DN of viewer group.                  |
-| `LDAP_GROUP_FILTER`  | No       | Membership filter (`(member=%s)`).   |
+| Variable             | Required | Description                                 |
+| :------------------- | :------- | :------------------------------------------ |
+| `LDAP_HOST`          | No       | LDAP server hostname.                       |
+| `LDAP_PORT`          | No       | LDAP port (`389` or `636`).                 |
+| `LDAP_USE_TLS`       | No       | `true` for LDAPS.                           |
+| `LDAP_BIND_DN`       | No       | Service account DN.                         |
+| `LDAP_BIND_PASSWORD` | No       | Service account password.                   |
+| `LDAP_BASE_DN`       | No       | Base DN for user search.                    |
+| `LDAP_USER_FILTER`   | No       | Filter for users (for example, `(uid=%s)`). |
+| `LDAP_ADMIN_GROUP`   | No       | DN of admin group.                          |
+| `LDAP_VIEWER_GROUP`  | No       | DN of viewer group.                         |
+| `LDAP_GROUP_FILTER`  | No       | Membership filter (`(member=%s)`).          |
 
 ## Scheduler & Retention
 

@@ -18,18 +18,6 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 `Security` in case of vulnerabilities.
 -->
 
-## [1.40.1] - 2026-12-03
-
-### Fixed
-
-- **Scheduler**: the server starts without `CRON_RETENTION_EXPRESSION` and
-  `CRON_STATS_EXPRESSION`, using the documented defaults. It panicked when
-  either was missing, as in the Kubernetes guide's manifest. The admin page
-  shows the values in effect.
-- **Documentation**: the guides and references match the current server again,
-  including the API endpoints, the database schema, topology, LDAP log messages
-  and vulnerability counts.
-
 ## [1.40.0] - 2026-12-03
 
 ### Fixed
@@ -110,6 +98,13 @@ Versioning](https://semver.org/spec/v2.0.0.html).
   machines by machine ID, so a renamed machine is still counted.
 - **Topology**: an invalid display order for a template answers 400 instead
   of being saved as 0.
+- **Scheduler**: the server starts without `CRON_RETENTION_EXPRESSION` and
+  `CRON_STATS_EXPRESSION`, using the documented defaults. It panicked when
+  either was missing, as in the Kubernetes guide's manifest. The admin page
+  shows the values in effect.
+- **Documentation**: the guides and references match the current server again,
+  including the API endpoints, the database schema, topology, LDAP log messages
+  and vulnerability counts.
 
 ### Changed
 

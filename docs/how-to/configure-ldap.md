@@ -1,31 +1,31 @@
 # How to Configure LDAP Authentication
 
-Connect Txlog Server to an LDAP directory — Active Directory, OpenLDAP, FreeIPA
-— so users log in with their directory credentials.
+Connect Txlog Server to an LDAP directory, such as Active Directory, OpenLDAP or FreeIPA. Then users can sign in with
+their directory credentials.
 
 ## Prerequisites
 
-- Network access from the Txlog Server host to the directory.
-- The base DN under which user entries live.
-- The DN of at least one group whose members should have access.
-- A service account (bind DN and password) **only if** your directory refuses
-  anonymous searches. Step 1 tells you whether it does.
+- The Txlog Server host can connect to the directory.
+- You know the base DN of the user entries.
+- You know the DN of one or more groups whose members must have access.
+- If your directory refuses anonymous searches, you have a service account (bind DN and password). Step 1 shows if this
+  is necessary.
 
-## Step 1: Find out whether you need a service account
+## Step 1: Find Out if You Must Have a Service Account
 
-Try an anonymous search for a real user:
+Do an anonymous search for a real user:
 
 ```bash
 ldapsearch -x -H ldap://ldap.example.com:389 \
   -b "ou=users,dc=example,dc=com" "(uid=youruser)"
 ```
 
-If it returns the entry, skip the service account. If it fails with an access
-error, you need one — Active Directory almost always does.
+- If the command shows the entry, a service account is not necessary.
+- If the command shows an access error, you must have a service account. This is usual with Active Directory.
 
-## Step 2: Set the connection variables
+## Step 2: Set the Connection Variables
 
-In your `.env`:
+Set these variables in your `.env` file:
 
 ```bash
 LDAP_HOST=ldap.example.com
@@ -34,21 +34,20 @@ LDAP_USE_TLS=false       # true for LDAPS
 ```
 
 > [!IMPORTANT]
-> With `LDAP_USE_TLS=true` the server always verifies the directory's
-> certificate, and there is no way to turn that off. The user's password
-> travels over this connection in the bind. If your directory uses a private
-> CA, install that CA on the Txlog Server host.
+> With `LDAP_USE_TLS=true`, the server always examines the certificate of the directory. You cannot disable this,
+> because the connection carries the password of the user. If your directory uses a private CA, install that CA on the
+> Txlog Server host.
 
-Add the service account only if step 1 said you need one:
+If step 1 showed that you must have a service account, add it:
 
 ```bash
 LDAP_BIND_DN=cn=readonly,dc=example,dc=com
 LDAP_BIND_PASSWORD=secret
 ```
 
-Give that account read access to the user and group subtrees and nothing more.
+Give this account only read access to the user and group subtrees.
 
-## Step 3: Set the search and group variables
+## Step 3: Set the Search and Group Variables
 
 ```bash
 # Where user entries live
@@ -65,33 +64,31 @@ LDAP_VIEWER_GROUP=cn=txlog-viewers,ou=groups,dc=example,dc=com
 LDAP_GROUP_FILTER=(member=%s)          # (memberUid=%s) for posixGroup
 ```
 
-A user in neither group cannot log in, even with the right password.
+A user who is in neither group cannot sign in, even with the correct password.
 
-If you are unsure which filters your directory wants, the
-[LDAP configuration reference](../reference/ldap-configuration.md) has a table
-per server type, and [Discover LDAP Filters](discover-ldap-filters.md) walks
-you through finding them.
+If you do not know the filters of your directory:
 
-## Step 4: Restart and test
+- See the table in the [LDAP configuration reference](../reference/ldap-configuration.md).
+- Or follow the guide [Discover LDAP Filters](discover-ldap-filters.md).
 
-Restart the server and log in at `/login`. A user in the admin group should see
-the admin panel; a user in the viewer group should not.
+## Step 4: Restart and Test
+
+1. Restart the server.
+2. Sign in at `/login` as a user of the admin group. Make sure that the user can open the admin panel.
+3. Sign in as a user of the viewer group. Make sure that the user cannot open the admin panel.
 
 ## Troubleshooting
 
-Each failed sign-in leaves a `Login failed (<code>): <reason>` line in the server
-log. Set `LOG_LEVEL=DEBUG` to also see the base DN and the expanded filter.
+For each failed sign-in, the server log has a line `Login failed (<code>): <reason>`. To also see the base DN and the
+full filter, set `LOG_LEVEL=DEBUG`.
 
-- **`user not found`**: `LDAP_BASE_DN` does not contain the user, or
-  `LDAP_USER_FILTER` names the wrong attribute. Repeat the step 1 search with
-  the exact filter you configured.
-- **`ldap_bind_error`**: wrong `LDAP_BIND_DN` or `LDAP_BIND_PASSWORD`.
-- **`not a member of any authorized group`**: the user authenticated, so the
-  password is fine. Either the group DN is wrong or `LDAP_GROUP_FILTER` does
-  not match how the group stores members: `posixGroup` uses `memberUid` with a
-  bare uid, everything else uses `member` with a full DN.
-- **`ldap_connection_error`**: `LDAP_HOST`, `LDAP_PORT`, a firewall, or a
-  certificate the server does not trust.
+- **`user not found`**: `LDAP_BASE_DN` does not contain the user, or `LDAP_USER_FILTER` has the wrong attribute. Do the
+  search of step 1 again, with the filter that you configured.
+- **`ldap_bind_error`**: `LDAP_BIND_DN` or `LDAP_BIND_PASSWORD` is wrong.
+- **`not a member of any authorized group`**: The password is correct, but the server did not find the user in a group.
+  The DN of the group is wrong, or `LDAP_GROUP_FILTER` does not agree with the group. A `posixGroup` uses `memberUid`
+  with the uid. Other groups use a full DN.
+- **`ldap_connection_error`**: Examine `LDAP_HOST`, `LDAP_PORT` and the firewall. Also make sure that the server trusts
+  the certificate.
 
-For LDAP result codes such as 32, 49 and 50, see
-[LDAP Error Codes](../reference/ldap-error-codes.md).
+For LDAP result codes, such as 32, 49 and 50, see [LDAP Error Codes](../reference/ldap-error-codes.md).

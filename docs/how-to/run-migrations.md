@@ -1,48 +1,55 @@
 # How to Run Database Migrations
 
-Database migrations are essential when upgrading the Txlog Server to a new version that includes schema changes.
+A new version of Txlog Server can change the database schema. Migrations apply these changes.
 
-## Method 1: Automatic on Startup (Default)
+## Method 1: Automatic (Default)
 
-The server applies every pending migration when it starts. `ConnectDatabase()` runs them before serving traffic, so
-deploying a new version is enough to bring the schema up to date; there is no manual step. If an
-earlier migration failed and left the database marked dirty, that migration runs again first.
+The server applies all pending migrations when it starts. You do not have to do a manual step. If an earlier migration
+failed and the database is in a dirty state, the server runs that migration again first.
 
-Failures are logged and do **not** stop the server, so check the startup log after deploying a version that changes the
-schema.
+If a migration fails, the server writes the error to the log and **continues to run**. After you deploy a version that
+changes the schema, read the log.
 
-## Method 2: Via Admin Panel
+## Method 2: Admin Panel
 
-Useful when the schema changed but restarting the server is inconvenient, or to inspect what is pending.
+Use this method to see the pending migrations, or to run them without a restart.
 
-1. Log in to the **Admin Panel** (`/admin`) as an administrator.
-2. Open the **Migrations** section. It shows the current version and lists every migration as "Applied" or "Pending".
-3. Click **Run All Migrations** and confirm. On a database in a dirty state the button is **Force Clean & Run**.
-4. The page reloads, and every migration should be listed as "Applied".
+1. Open the **Admin Panel** (`/admin`) as an administrator.
+2. Open the **Migrations** section. It shows the current version and the status of each migration.
+3. Click **Run All Migrations** and accept the confirmation message.
+4. Make sure that the status of each migration is "Applied".
 
-## Writing a New Migration
+If the database is in a dirty state, the button is **Force Clean & Run**.
 
-Migrations are plain SQL files under `database/migrations/`, embedded into the binary with `go:embed` and applied by
-[golang-migrate](https://github.com/golang-migrate/migrate). Add them in `.up.sql`/`.down.sql` pairs, and never edit a
-migration that has already shipped — it has been applied elsewhere and its version is already recorded.
+## Write a New Migration
 
-Name the pair with a full 14-digit `YYYYMMDDHHMMSS` prefix:
+Migrations are SQL files in `database/migrations/`. They are part of the binary (`go:embed`), and
+[golang-migrate](https://github.com/golang-migrate/migrate) applies them.
+
+- Write two files for each migration: `.up.sql` and `.down.sql`.
+- Do not change a migration that is in a released version. Other databases have its version and do not run it again.
+- Start the filenames with a prefix of 14 digits: `YYYYMMDDHHMMSS`.
 
 ```text
 20260901143000_add_widget_table.up.sql
 20260901143000_add_widget_table.down.sql
 ```
 
-The prefix is the migration's **version number**, read as an integer rather than as text. A shorter prefix yields a far
-smaller number — `20260901` is 20,260,901, while `20260309201502` is 20,260,309,201,502 — so an 8-digit migration added
-today would sort *before* every 14-digit migration already applied, and golang-migrate would treat it as run and skip it
-in silence.
+The prefix is the **version number** of the migration. golang-migrate reads it as a number, not as text. A short prefix
+is a much smaller number:
 
-Some older files use 8- and 12-digit prefixes from before this rule. Their ranges do not overlap the 14-digit ones, so
-the existing order is correct, but do not copy them.
+- `20260901` is 20,260,901.
+- `20260309201502` is 20,260,309,201,502.
+
+As a result, a new migration with 8 digits comes **before** all the migrations with 14 digits. golang-migrate does not
+run it and does not show an error.
+
+Some old files have prefixes of 8 and 12 digits. Their order is correct, but do not copy them.
 
 ## Troubleshooting
 
-- **"Dirty state"**: A migration failed. PostgreSQL rolled back the whole file, so there is nothing to undo by hand. The
-  server log has the reason in a `Migrations: failed to apply migrations: ...` line. Fix the cause, then restart the
-  server or click **Force Clean & Run** to run that migration again.
+- **"Dirty state"**: A migration failed. PostgreSQL cancelled all the changes of that file, so you do not have to undo
+  them.
+  1. Find the line `Migrations: failed to apply migrations: ...` in the server log.
+  2. Correct the cause of the error.
+  3. Restart the server, or click **Force Clean & Run**.

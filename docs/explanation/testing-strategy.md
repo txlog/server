@@ -1,43 +1,47 @@
 # Testing Strategy
 
-This document explains how the Txlog Server test suite is organized and why. To run it, see
+This document explains the structure of the Txlog Server test suite, and the reasons for it. To run the tests, see
 [How to Run Tests](../how-to/run-tests.md).
 
-## A Real Database, Not Mocks
+## A Real Database
 
-Most of the server's logic is SQL: which asset is active, which build is installed, what a transaction fixed. A mocked
-database would accept a query that PostgreSQL rejects, so the tests run against a real one.
+Most of the server logic is SQL. For example, SQL finds the active asset, the installed build and the vulnerabilities
+that a transaction fixed. A mock database accepts a query that PostgreSQL refuses. For this reason, the tests use a real
+PostgreSQL.
 
-Two decisions keep that practical:
+Two decisions make this practical:
 
-- **The suite prepares its own schema.** Each package with database tests calls `testdb.EnsureSchema` from `TestMain`,
-  which applies the same migrations the server applies at startup. An empty database is enough, and every run also tests
-  the migrations.
-- **A missing database skips tests instead of failing them.** A contributor without PostgreSQL can still run the rest.
-  `make test` provides a database and sets `TXLOG_TEST_REQUIRE_DB`, which turns an unreachable one into a failure, so a
-  broken setup cannot pass as a successful run.
+- **The suite makes its own schema.** Each package with database tests calls `testdb.EnsureSchema` from `TestMain`. This
+  function applies the same migrations that the server applies when it starts. The database can be empty, and each run
+  also tests the migrations.
+- **Without a database, the tests skip.** A contributor without PostgreSQL can run the other tests.
+
+`make test` starts a database and sets `TXLOG_TEST_REQUIRE_DB`. With this variable, the tests fail if they cannot
+connect to the database. As a result, a bad setup does not look like a good result.
 
 ## What Each Package Tests
 
-| Package              | What it covers                                                                              |
-| :------------------- | :------------------------------------------------------------------------------------------ |
-| `auth`               | Linking OIDC accounts, and reading LDAP names.                                              |
-| `controllers`        | Dashboard pages, rendered with the real templates.                                          |
-| `controllers/api/v1` | The REST API: what each endpoint stores, returns and refuses.                               |
-| `database`           | Advisory locks, and running a failed migration again.                                       |
-| `models`             | The asset lifecycle (`UpsertAsset`) and the topology templates.                             |
-| `scheduler`          | Data retention, default schedules and dashboard statistics.                                 |
-| `tests`              | Scenarios with several steps, such as an asset that is replaced and comes back.             |
-| `util`               | Template functions. No database needed.                                                     |
-| `vulnerabilities`    | Severity of an advisory, and the counts of fixed and introduced vulnerabilities.            |
+| Package              | Subject                                                                                                |
+| :------------------- | :----------------------------------------------------------------------------------------------------- |
+| `auth`               | The link between OIDC accounts and users, and the LDAP names.                                          |
+| `controllers`        | The dashboard pages, with the real templates.                                                          |
+| `controllers/api/v1` | The REST API: what each endpoint stores, returns and refuses.                                          |
+| `database`           | The advisory locks, and the second run of a failed migration.                                          |
+| `models`             | The asset life cycle (`UpsertAsset`) and the topology templates.                                       |
+| `scheduler`          | The data retention, the default schedules and the dashboard statistics.                                |
+| `tests`              | Scenarios with more than one step, such as an asset that the server replaces and then activates again. |
+| `util`               | The template functions. These tests do not use a database.                                             |
+| `vulnerabilities`    | The severity of an advisory, and the counts of fixed and introduced vulnerabilities.                   |
 
-HTTP handlers are tested through a Gin router with `httptest`, so a test sends a request and checks the response and the
-stored rows. It does not call the functions behind the handler, which can change freely.
+The tests of the HTTP handlers use a Gin router and `httptest`. Each test sends a request, and then examines the
+response and the stored rows. These tests do not call the functions behind the handler, so you can change those
+functions.
 
-## Sharing One Database
+## One Database for All Packages
 
-All packages use the same `txlog_test` database, and Go runs packages in parallel. Each test therefore uses machine IDs
-and hostnames with a prefix of its own (such as `scheduler-test-`), and deletes only those when it ends:
+All packages use the same `txlog_test` database, and Go runs the packages in parallel. As a result, each test uses
+machine IDs and hostnames with its own prefix (for example, `scheduler-test-`). When the test ends, it deletes only its
+own data:
 
 ```go
 func TestSomething(t *testing.T) {
@@ -48,9 +52,9 @@ func TestSomething(t *testing.T) {
 }
 ```
 
-A test must not assume that a table is empty, or count rows that it did not create.
+A test must not expect an empty table. It must not count rows that it did not create.
 
-## What Makes a Good Test Here
+## What Makes a Good Test
 
-A test should fail when behavior breaks, and only then. Prefer one that sends a request or calls an exported function
-and checks the result. Avoid one that repeats the implementation, since it passes whatever the code does.
+A test must fail only when the behavior is incorrect. Send a request or call an exported function, and then examine the
+result. Do not write a test that repeats the implementation, because it always passes.

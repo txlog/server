@@ -1,16 +1,16 @@
 # How to Deploy to Kubernetes
 
-This guide provides a basic manifest to deploy Txlog Server to a Kubernetes cluster.
+This guide gives a basic manifest to deploy Txlog Server to a Kubernetes cluster.
 
 ## Prerequisites
 
-- A running Kubernetes cluster.
-- `kubectl` configured.
-- A PostgreSQL database accessible from the cluster.
+- You have a Kubernetes cluster.
+- `kubectl` can connect to the cluster.
+- The cluster can connect to a PostgreSQL database.
 
 ## Deployment Manifest
 
-Save the following content as `txlog-server.yaml`:
+Save this content as `txlog-server.yaml`:
 
 ```yaml
 apiVersion: apps/v1
@@ -74,31 +74,31 @@ spec:
   type: ClusterIP
 ```
 
-Every other variable is optional: see the [environment variables reference](../reference/environment-variables.md).
+All other variables are optional. See the [environment variables reference](../reference/environment-variables.md).
 
 ## Steps to Deploy
 
-1. **Create the Secret** for the database password:
+1. Create the secret for the database password:
 
    ```bash
    kubectl create secret generic txlog-secrets --from-literal=db-password='your_actual_password'
    ```
 
-2. **Apply the Manifest**:
+2. Apply the manifest:
 
    ```bash
    kubectl apply -f txlog-server.yaml
    ```
 
-3. **Verify Deployment**:
+3. Make sure that the pods run:
 
    ```bash
    kubectl get pods -l app=txlog-server
    ```
 
-## Exposing the Service
+## Access from Outside the Cluster
 
-To access the server from outside the cluster, you will typically use an Ingress. Here is a sample Ingress resource:
+Usually, an Ingress gives access to the server from outside the cluster. This is an example:
 
 ```yaml
 apiVersion: networking.k8s.io/v1

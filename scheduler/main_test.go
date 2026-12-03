@@ -6,6 +6,7 @@ import (
 	"time"
 
 	_ "github.com/lib/pq"
+	"github.com/mileusna/crontab"
 	"github.com/txlog/server/internal/testdb"
 )
 
@@ -14,6 +15,17 @@ func cleanupTestData(t *testing.T, db *sql.DB) {
 	_, err := db.Exec("DELETE FROM executions WHERE machine_id LIKE 'scheduler-test-%'")
 	if err != nil {
 		t.Logf("Warning: Failed to cleanup executions: %v", err)
+	}
+}
+
+// TestSetting_DefaultSchedules checks that the server can start without any
+// CRON_* variable: the scheduler panics on a schedule it cannot parse.
+func TestSetting_DefaultSchedules(t *testing.T) {
+	for _, name := range []string{"CRON_RETENTION_EXPRESSION", "CRON_STATS_EXPRESSION", "CRON_OSV_EXPRESSION"} {
+		t.Setenv(name, "")
+		if err := crontab.New().AddJob(Setting(name), func() {}); err != nil {
+			t.Errorf("%s: default %q: %v", name, Setting(name), err)
+		}
 	}
 }
 
@@ -96,8 +108,7 @@ func TestHousekeepingJobWithDefaultRetention(t *testing.T) {
 
 	t.Run("Use default retention when env not set", func(t *testing.T) {
 		// Unset the retention env variable
-		// t.Setenv cannot unset; an empty value is equivalent here, since
-		// DeleteOldExecutions falls back to the default when os.Getenv is "".
+		// t.Setenv cannot unset; Setting treats an empty value the same way.
 		t.Setenv("CRON_RETENTION_DAYS", "")
 
 		machineID := "scheduler-test-machine-002"

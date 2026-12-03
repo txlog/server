@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"cmp"
 	"database/sql"
 	"io"
 	"log/slog"
@@ -16,21 +17,29 @@ import (
 	"github.com/txlog/server/vulnerabilities"
 )
 
+// defaults holds the value of each CRON_* variable that is not set.
+var defaults = map[string]string{
+	"CRON_RETENTION_DAYS":       "7",
+	"CRON_RETENTION_EXPRESSION": "0 2 * * *",
+	"CRON_STATS_EXPRESSION":     "0 * * * *",
+	"CRON_OSV_EXPRESSION":       "0 4 * * *",
+}
+
+// Setting returns the value in effect for a CRON_* variable.
+func Setting(name string) string {
+	return cmp.Or(os.Getenv(name), defaults[name])
+}
+
 // StartScheduler registers the periodic jobs and runs the ones the dashboard
 // needs right away. Each job that touches the database runs under an advisory
 // lock, so several replicas can share one database.
 func StartScheduler(db *sql.DB) {
 	ctab := crontab.New()
-	ctab.MustAddJob(os.Getenv("CRON_RETENTION_EXPRESSION"), func() { database.WithLock(db, "retention-days", func() { housekeep(db) }) })
-	ctab.MustAddJob(os.Getenv("CRON_STATS_EXPRESSION"), func() { database.WithLock(db, "stats", func() { updateStatistics(db) }) })
+	ctab.MustAddJob(Setting("CRON_RETENTION_EXPRESSION"), func() { database.WithLock(db, "retention-days", func() { housekeep(db) }) })
+	ctab.MustAddJob(Setting("CRON_STATS_EXPRESSION"), func() { database.WithLock(db, "stats", func() { updateStatistics(db) }) })
 	ctab.MustAddJob("0 * * * *", latestVersionJob)
 	ctab.MustAddJob("*/5 * * * *", func() { refreshMaterializedViews(db) })
-
-	cronOsv := os.Getenv("CRON_OSV_EXPRESSION")
-	if cronOsv == "" {
-		cronOsv = "0 4 * * *"
-	}
-	ctab.MustAddJob(cronOsv, func() { vulnerabilities.Update(db) })
+	ctab.MustAddJob(Setting("CRON_OSV_EXPRESSION"), func() { vulnerabilities.Update(db) })
 
 	latestVersionJob()
 	refreshMaterializedViews(db)
@@ -71,16 +80,13 @@ func refreshMaterializedViews(db *sql.DB) {
 	})
 }
 
-// housekeep deletes executions older than CRON_RETENTION_DAYS (default 7; a
-// value that is not a whole number keeps every execution), and the
-// transactions of assets inactive for more than 90 days.
+// housekeep deletes executions older than CRON_RETENTION_DAYS (a value that
+// is not a whole number keeps every execution), and the transactions of assets
+// inactive for more than 90 days.
 func housekeep(db *sql.DB) {
 	slog.Info("Housekeeping: executing task...")
 
-	retentionDays := os.Getenv("CRON_RETENTION_DAYS")
-	if retentionDays == "" {
-		retentionDays = "7"
-	}
+	retentionDays := Setting("CRON_RETENTION_DAYS")
 	if days, err := strconv.Atoi(retentionDays); err != nil || days < 0 {
 		slog.Warn("Housekeeping: CRON_RETENTION_DAYS=" + retentionDays + " is not a whole number; executions are kept.")
 	} else if _, err := db.Exec("DELETE FROM executions WHERE executed_at < NOW() - make_interval(days => $1)", days); err != nil {

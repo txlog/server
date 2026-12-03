@@ -86,7 +86,7 @@ func GetPackageByName(database *sql.DB) gin.HandlerFunc {
         ti.release,
         ti.arch,
         ti.repo,
-        MAX(t.end_time) AS last_seen,
+        MAX(COALESCE(t.end_time, t.begin_time, a.first_seen)) AS last_seen,
         COALESCE(string_agg(DISTINCT pv.vulnerability_id, ','), '') AS vulns
       FROM
         public.transaction_items AS ti

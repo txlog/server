@@ -19,17 +19,21 @@ func PostAdminTopologyCreatePattern(db *sql.DB) gin.HandlerFunc {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "template is required"})
 			return
 		}
-		order, _ := strconv.Atoi(c.PostForm("display_order"))
-		err := models.NewTopologyManager(db).CreatePattern(template, order)
-		adminDone(c, err, http.StatusBadRequest, "topology_saved")
+		if order, ok := formInt(c, "display_order"); ok {
+			err := models.NewTopologyManager(db).CreatePattern(template, order)
+			adminDone(c, err, http.StatusBadRequest, "topology_saved")
+		}
 	}
 }
 
 // PostAdminTopologyUpdatePattern updates the template with the form field id.
 func PostAdminTopologyUpdatePattern(db *sql.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if id, ok := formID(c, "id"); ok {
-			order, _ := strconv.Atoi(c.PostForm("display_order"))
+		id, ok := formInt(c, "id")
+		if !ok {
+			return
+		}
+		if order, ok := formInt(c, "display_order"); ok {
 			err := models.NewTopologyManager(db).UpdatePattern(id, c.PostForm("template"), order)
 			adminDone(c, err, http.StatusBadRequest, "topology_saved")
 		}
@@ -38,7 +42,7 @@ func PostAdminTopologyUpdatePattern(db *sql.DB) gin.HandlerFunc {
 
 func PostAdminTopologyDeletePattern(db *sql.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if id, ok := formID(c, "id"); ok {
+		if id, ok := formInt(c, "id"); ok {
 			adminDone(c, models.NewTopologyManager(db).DeletePattern(id), http.StatusInternalServerError, "topology_deleted")
 		}
 	}
@@ -101,7 +105,7 @@ func PostAdminTopologyCreateEnvironment(db *sql.DB) gin.HandlerFunc {
 
 func PostAdminTopologyDeleteEnvironment(db *sql.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if id, ok := formID(c, "id"); ok {
+		if id, ok := formInt(c, "id"); ok {
 			adminDone(c, models.NewTopologyManager(db).DeleteEnvironmentName(id), http.StatusInternalServerError, "topology_deleted")
 		}
 	}
@@ -126,7 +130,7 @@ func PostAdminTopologyCreateService(db *sql.DB) gin.HandlerFunc {
 
 func PostAdminTopologyUpdateService(db *sql.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		id, ok := formID(c, "id")
+		id, ok := formInt(c, "id")
 		if !ok {
 			return
 		}
@@ -142,7 +146,7 @@ func PostAdminTopologyUpdateService(db *sql.DB) gin.HandlerFunc {
 
 func PostAdminTopologyDeleteService(db *sql.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if id, ok := formID(c, "id"); ok {
+		if id, ok := formInt(c, "id"); ok {
 			adminDone(c, models.NewTopologyManager(db).DeleteServiceName(id), http.StatusInternalServerError, "topology_deleted")
 		}
 	}

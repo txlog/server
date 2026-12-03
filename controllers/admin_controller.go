@@ -60,9 +60,9 @@ func GetAdminIndex(db *sql.DB) gin.HandlerFunc {
 	}
 }
 
-// formID reads an integer form field. On failure it answers 400 and returns
+// formInt reads an integer form field. On failure it answers 400 and returns
 // false.
-func formID(c *gin.Context, field string) (int, bool) {
+func formInt(c *gin.Context, field string) (int, bool) {
 	id, err := strconv.Atoi(c.PostForm(field))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid " + field})
@@ -88,7 +88,7 @@ func adminDone(c *gin.Context, err error, status int, flag string) {
 
 func PostAdminUpdateUser(db *sql.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if id, ok := formID(c, "user_id"); ok {
+		if id, ok := formInt(c, "user_id"); ok {
 			err := auth.SetUserAccess(db, id, c.PostForm("is_active") == "on", c.PostForm("is_admin") == "on")
 			adminDone(c, err, http.StatusInternalServerError, "")
 		}
@@ -97,7 +97,7 @@ func PostAdminUpdateUser(db *sql.DB) gin.HandlerFunc {
 
 func PostAdminDeleteUser(db *sql.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if id, ok := formID(c, "user_id"); ok {
+		if id, ok := formInt(c, "user_id"); ok {
 			adminDone(c, auth.DeactivateUser(db, id), http.StatusInternalServerError, "")
 		}
 	}
@@ -169,7 +169,7 @@ func PostAdminCreateAPIKey(db *sql.DB) gin.HandlerFunc {
 
 func PostAdminRevokeAPIKey(db *sql.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if id, ok := formID(c, "key_id"); ok {
+		if id, ok := formInt(c, "key_id"); ok {
 			adminDone(c, auth.RevokeAPIKey(db, id), http.StatusInternalServerError, "apikey_revoked")
 		}
 	}
@@ -177,7 +177,7 @@ func PostAdminRevokeAPIKey(db *sql.DB) gin.HandlerFunc {
 
 func DeleteAdminAPIKey(db *sql.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if id, ok := formID(c, "key_id"); ok {
+		if id, ok := formInt(c, "key_id"); ok {
 			adminDone(c, auth.DeleteAPIKey(db, id), http.StatusInternalServerError, "apikey_deleted")
 		}
 	}

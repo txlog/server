@@ -79,39 +79,51 @@ func (s *OIDCService) SignIn(ctx context.Context, code string) (*User, error) {
 	if err != nil {
 		return nil, &LoginError{"id_token_invalid", err}
 	}
-	user, err := s.createOrUpdateUser(idToken)
+	var claims oidcClaims
+	if err := idToken.Claims(&claims); err != nil {
+		return nil, &LoginError{"id_token_invalid", err}
+	}
+	user, err := createOrUpdateOIDCUser(s.db, claims)
+	var loginErr *LoginError
+	if errors.As(err, &loginErr) {
+		return nil, loginErr
+	}
 	if err != nil {
 		return nil, &LoginError{"user_creation_failed", err}
 	}
 	return user, nil
 }
 
-// createOrUpdateUser records the user an ID token names, matched first by
-// email and then by subject. The first user ever created administers the
-// server.
-func (s *OIDCService) createOrUpdateUser(idToken *oidc.IDToken) (*User, error) {
-	var claims struct {
-		Sub     string `json:"sub"`
-		Email   string `json:"email"`
-		Name    string `json:"name"`
-		Picture string `json:"picture"`
-	}
-	if err := idToken.Claims(&claims); err != nil {
-		return nil, fmt.Errorf("failed to parse ID token claims: %w", err)
-	}
+type oidcClaims struct {
+	Sub           string `json:"sub"`
+	Email         string `json:"email"`
+	EmailVerified bool   `json:"email_verified"`
+	Name          string `json:"name"`
+	Picture       string `json:"picture"`
+}
+
+// createOrUpdateOIDCUser records the user an ID token names. A user is
+// matched by subject, and else by email, which links an account that first
+// signed in through LDAP. The email is trusted for that only when the
+// provider verified it: anyone may claim an unverified address. The first
+// user ever created administers the server.
+func createOrUpdateOIDCUser(db *sql.DB, claims oidcClaims) (*User, error) {
 	if claims.Sub == "" || claims.Email == "" || claims.Name == "" {
 		return nil, fmt.Errorf("OIDC token lacks sub, email or name (sub=%q, email=%q)", claims.Sub, claims.Email)
 	}
 
-	existing, err := findUser(s.db, "email", claims.Email)
+	existing, err := findUser(db, "sub", claims.Sub)
 	if err == nil && existing == nil {
-		existing, err = findUser(s.db, "sub", claims.Sub)
+		existing, err = findUser(db, "email", claims.Email)
+		if err == nil && existing != nil && !claims.EmailVerified {
+			return nil, &LoginError{"email_not_verified", fmt.Errorf("%s belongs to another account and the provider did not verify it", claims.Email)}
+		}
 	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to look up user %s: %w", claims.Email, err)
 	}
 	if existing != nil {
-		user, err := scanUser(s.db.QueryRow(`
+		user, err := scanUser(db.QueryRow(`
 			UPDATE users
 			SET sub = $1, email = $2, name = $3, picture = $4, updated_at = NOW(), last_login_at = NOW()
 			WHERE id = $5
@@ -122,7 +134,7 @@ func (s *OIDCService) createOrUpdateUser(idToken *oidc.IDToken) (*User, error) {
 		return user, nil
 	}
 
-	user, err := scanUser(s.db.QueryRow(`
+	user, err := scanUser(db.QueryRow(`
 		INSERT INTO users (sub, email, name, picture, is_active, is_admin, created_at, updated_at, last_login_at)
 		VALUES ($1, $2, $3, $4, true, NOT EXISTS (SELECT 1 FROM users), NOW(), NOW(), NOW())
 		RETURNING `+userColumns, claims.Sub, claims.Email, claims.Name, claims.Picture))

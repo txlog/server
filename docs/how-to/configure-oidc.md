@@ -41,6 +41,13 @@ in using your existing identity provider (e.g., Google, Keycloak, Okta).
    - You should see a "Login with OIDC" (or similar) button.
    - Click it to start the authentication flow.
 
+## Accounts that also sign in through LDAP
+
+A user is recognized by the provider's subject (`sub`). On a first OIDC sign-in, an existing account with the same
+email (for example one created by LDAP) is taken over only when the provider marks the email as verified
+(`email_verified`). Otherwise the sign-in fails with "email not verified", so that nobody can claim another user's
+account by typing their address at a provider that does not check it.
+
 ## Troubleshooting
 
 - **"Issuer URL mismatch"**: Ensure `OIDC_ISSUER_URL` exactly matches the `issuer` field in your IdP's discovery

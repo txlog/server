@@ -5,18 +5,10 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
-	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/lib/pq"
-	_ "github.com/lib/pq"
+	"github.com/txlog/server/models"
 )
-
-type MachineID struct {
-	Hostname  string     `json:"hostname"`
-	MachineID string     `json:"machine_id"`
-	BeginTime *time.Time `json:"begin_time,omitempty"`
-}
 
 // GetMachines queries the database for unique machines based on hostname,
 // filtering by OS and agent version if provided.
@@ -26,143 +18,30 @@ type MachineID struct {
 //	@Tags			assets
 //	@Accept			json
 //	@Produce		json
-//	@Param			os				query		string	false	"Operating System"
-//	@Param			agent_version	query		string	false	"Agent Version"
-//	@Success		200				{object}	interface{}
-//	@Failure		400				{string}	string	"Invalid execution data"
-//	@Failure		400				{string}	string	"Invalid JSON input"
-//	@Failure		500				{string}	string	"Database error"
+//	@Param			os				query		string	false	"Operating System; empty for assets that never reported one"
+//	@Param			agent_version	query		string	false	"Agent Version; empty for assets that never reported one"
+//	@Success		200				{array}		models.AssetInfo
+//	@Failure		500				{object}	map[string]string	"Database error"
 //	@Security		ApiKeyAuth
 //	@Router			/v1/machines [get]
 func GetMachines(database *sql.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		os := c.Query("os")
-		agentVersion := c.Query("agent_version")
-
-		var rows *sql.Rows
-		var err error
-
-		query := `
-    SELECT
-      a.hostname,
-      a.machine_id
-    FROM assets a
-    WHERE a.is_active = TRUE`
-
+		query := `SELECT ` + assetInfoColumns + ` FROM assets WHERE is_active`
 		var params []any
-		var paramCount int
-
-		if os != "" {
-			slog.Debug("os: " + os)
-			if os == "Undefined OS" {
-				os = ""
-			}
-			if os == "" {
-				query += ` AND (a.os IS NULL OR a.os = '')`
-			} else {
-				paramCount++
-				query += ` AND a.os = $` + strconv.Itoa(paramCount)
-				params = append(params, os)
+		// A parameter given empty selects the assets that never reported it.
+		for _, column := range []string{"os", "agent_version"} {
+			value, given := c.GetQuery(column)
+			switch {
+			case !given:
+			case value == "":
+				query += ` AND COALESCE(` + column + `, '') = ''`
+			default:
+				params = append(params, value)
+				query += ` AND ` + column + ` = $` + strconv.Itoa(len(params))
 			}
 		}
 
-		if agentVersion != "" {
-			slog.Debug("agent_version: " + agentVersion)
-			if agentVersion == "with undefined version" {
-				agentVersion = ""
-			}
-			if agentVersion == "" {
-				query += ` AND (a.agent_version IS NULL OR a.agent_version = '')`
-			} else {
-				paramCount++
-				query += ` AND a.agent_version = $` + strconv.Itoa(paramCount)
-				params = append(params, agentVersion)
-			}
-		}
-
-		if len(params) > 0 {
-			rows, err = database.QueryContext(c.Request.Context(), query+" ORDER BY hostname", params...)
-		} else {
-			rows, err = database.QueryContext(c.Request.Context(), query+" ORDER BY hostname")
-		}
-
-		// Fallback: if agent_version column doesn't exist in assets table,
-		// filter via subquery on executions table instead
-		if err != nil && agentVersion != "" {
-			pqErr, ok := err.(*pq.Error)
-			if ok && pqErr.Code == "42703" { // undefined_column
-				slog.Info("Falling back to executions table for agent_version filter")
-				query = `
-    SELECT
-      a.hostname,
-      a.machine_id
-    FROM assets a
-    WHERE a.is_active = TRUE`
-				params = nil
-				paramCount = 0
-
-				if os != "" {
-					if os == "Undefined OS" {
-						os = ""
-					}
-					if os == "" {
-						query += ` AND (a.os IS NULL OR a.os = '')`
-					} else {
-						paramCount++
-						query += ` AND a.os = $` + strconv.Itoa(paramCount)
-						params = append(params, os)
-					}
-				}
-
-				if agentVersion == "with undefined version" {
-					agentVersion = ""
-				}
-				query += ` AND a.machine_id IN (
-      SELECT e.machine_id FROM executions e
-      WHERE e.executed_at = (
-        SELECT MAX(e2.executed_at)
-        FROM executions e2
-        WHERE e2.machine_id = e.machine_id AND e2.hostname = e.hostname
-      )`
-				if agentVersion == "" {
-					query += ` AND (e.agent_version IS NULL OR e.agent_version = ''))`
-				} else {
-					paramCount++
-					query += ` AND e.agent_version = $` + strconv.Itoa(paramCount) + `)`
-					params = append(params, agentVersion)
-				}
-
-				if len(params) > 0 {
-					rows, err = database.QueryContext(c.Request.Context(), query+" ORDER BY hostname", params...)
-				} else {
-					rows, err = database.QueryContext(c.Request.Context(), query+" ORDER BY hostname")
-				}
-			}
-		}
-
-		if err != nil {
-			slog.Error("Error querying assets: " + err.Error())
-			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "Internal server error"})
-			return
-		}
-		defer rows.Close()
-
-		machines := []MachineID{}
-		for rows.Next() {
-			var machine MachineID
-			err := rows.Scan(
-				&machine.Hostname,
-				&machine.MachineID,
-			)
-			if err != nil {
-				slog.Error("Error iterating assets: " + err.Error())
-				c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "Internal server error"})
-				return
-			}
-			machines = append(machines, machine)
-		}
-
-		c.JSON(http.StatusOK, machines)
+		respondAssets(c, database, query+" ORDER BY hostname", params...)
 	}
 }
 
@@ -173,51 +52,16 @@ func GetMachines(database *sql.DB) gin.HandlerFunc {
 //	@Tags			assets
 //	@Accept			json
 //	@Produce		json
-//	@Success		200	{object}	interface{}
-//	@Failure		400	{string}	string	"Invalid execution data"
-//	@Failure		400	{string}	string	"Invalid JSON input"
-//	@Failure		500	{string}	string	"Database error"
+//	@Success		200	{array}		models.AssetInfo
+//	@Failure		500	{object}	map[string]string	"Database error"
 //	@Security		ApiKeyAuth
 //	@Router			/v1/assets/requiring-restart [get]
 func GetAssetsRequiringRestart(database *sql.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		var rows *sql.Rows
-		var err error
-
-		query := `
-      SELECT
-        a.hostname,
-        a.machine_id
-      FROM assets a
-      WHERE a.is_active = TRUE
-      AND a.needs_restarting IS TRUE
-      ORDER BY a.hostname ASC;`
-
-		rows, err = database.QueryContext(c.Request.Context(), query)
-
-		if err != nil {
-			slog.Error("Error querying assets that require a restart: " + err.Error())
-			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "Internal server error"})
-			return
-		}
-		defer rows.Close()
-
-		machines := []MachineID{}
-		for rows.Next() {
-			var machine MachineID
-			err := rows.Scan(
-				&machine.Hostname,
-				&machine.MachineID,
-			)
-			if err != nil {
-				slog.Error("Error iterating assets: " + err.Error())
-				c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "Internal server error"})
-				return
-			}
-			machines = append(machines, machine)
-		}
-
-		c.JSON(http.StatusOK, machines)
+		respondAssets(c, database, `
+			SELECT `+assetInfoColumns+` FROM assets
+			WHERE is_active AND needs_restarting IS TRUE
+			ORDER BY hostname`)
 	}
 }
 
@@ -230,44 +74,39 @@ func GetMachineIDs(database *sql.DB) gin.HandlerFunc {
 			return
 		}
 
-		var rows *sql.Rows
-		var err error
+		respondAssets(c, database, `
+			SELECT `+assetInfoColumns+` FROM assets
+			WHERE hostname = $1
+			ORDER BY last_seen DESC`, hostname)
+	}
+}
 
-		rows, err = database.QueryContext(c.Request.Context(), `
-      SELECT hostname, machine_id, first_seen
-      FROM assets
-      WHERE hostname = $1
-      ORDER BY last_seen DESC`,
-			hostname,
-		)
+const assetInfoColumns = `hostname, machine_id, first_seen`
 
-		if err != nil {
-			slog.Error("Error querying machine_id: " + err.Error())
+// respondAssets answers with the assets query selects with assetInfoColumns.
+func respondAssets(c *gin.Context, database *sql.DB, query string, args ...any) {
+	rows, err := database.QueryContext(c.Request.Context(), query, args...)
+	if err != nil {
+		slog.Error("Error querying assets: " + err.Error())
+		c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "Internal server error"})
+		return
+	}
+	defer rows.Close()
+
+	assets := []models.AssetInfo{}
+	for rows.Next() {
+		var asset models.AssetInfo
+		if err := rows.Scan(&asset.Hostname, &asset.MachineID, &asset.FirstSeen); err != nil {
+			slog.Error("Error iterating assets: " + err.Error())
 			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "Internal server error"})
 			return
 		}
-		defer rows.Close()
-
-		machines := []MachineID{}
-		for rows.Next() {
-			var machine MachineID
-			var firstSeen sql.NullTime
-			err := rows.Scan(
-				&machine.Hostname,
-				&machine.MachineID,
-				&firstSeen,
-			)
-			if err != nil {
-				slog.Error("Error iterating machine_id: " + err.Error())
-				c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "Internal server error"})
-				return
-			}
-			if firstSeen.Valid {
-				machine.BeginTime = &firstSeen.Time
-			}
-			machines = append(machines, machine)
-		}
-
-		c.JSON(http.StatusOK, machines)
+		assets = append(assets, asset)
 	}
+	if err := rows.Err(); err != nil {
+		slog.Error("Error iterating assets: " + err.Error())
+		c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "Internal server error"})
+		return
+	}
+	c.JSON(http.StatusOK, assets)
 }

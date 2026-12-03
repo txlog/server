@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -78,7 +79,7 @@ func TestGetMachines_ReturnsActiveAssets(t *testing.T) {
 		t.Errorf("Expected status 200, got %d", w.Code)
 	}
 
-	var machines []MachineID
+	var machines []models.AssetInfo
 	err := json.Unmarshal(w.Body.Bytes(), &machines)
 	if err != nil {
 		t.Fatalf("Failed to unmarshal response: %v", err)
@@ -129,7 +130,7 @@ func TestGetMachines_FilterByOS(t *testing.T) {
 		t.Errorf("Expected status 200, got %d", w.Code)
 	}
 
-	var machines []MachineID
+	var machines []models.AssetInfo
 	err := json.Unmarshal(w.Body.Bytes(), &machines)
 	if err != nil {
 		t.Fatalf("Failed to unmarshal response: %v", err)
@@ -177,7 +178,7 @@ func TestGetMachines_FilterByAgentVersion(t *testing.T) {
 		t.Errorf("Expected status 200, got %d", w.Code)
 	}
 
-	var machines []MachineID
+	var machines []models.AssetInfo
 	err := json.Unmarshal(w.Body.Bytes(), &machines)
 	if err != nil {
 		t.Fatalf("Failed to unmarshal response: %v", err)
@@ -231,7 +232,7 @@ func TestGetMachines_OnlyActiveAssets(t *testing.T) {
 		t.Errorf("Expected status 200, got %d", w.Code)
 	}
 
-	var machines []MachineID
+	var machines []models.AssetInfo
 	err := json.Unmarshal(w.Body.Bytes(), &machines)
 	if err != nil {
 		t.Fatalf("Failed to unmarshal response: %v", err)
@@ -280,7 +281,7 @@ func TestGetMachines_CombinedFilters(t *testing.T) {
 		t.Errorf("Expected status 200, got %d", w.Code)
 	}
 
-	var machines []MachineID
+	var machines []models.AssetInfo
 	err := json.Unmarshal(w.Body.Bytes(), &machines)
 	if err != nil {
 		t.Fatalf("Failed to unmarshal response: %v", err)
@@ -302,5 +303,38 @@ func TestGetMachines_CombinedFilters(t *testing.T) {
 
 	if !foundCombo01 {
 		t.Error("Expected to find combo01 (Linux v1.0.0) in results")
+	}
+}
+
+// TestGetMachines_EmptyFilterSelectsUndefined covers the dashboard drill-down
+// for assets that never reported an operating system.
+func TestGetMachines_EmptyFilterSelectsUndefined(t *testing.T) {
+	db := testdb.Open(t)
+	defer db.Close()
+	defer cleanupMachinesTestData(t, db)
+
+	createTestAssetWithExecution(t, db, "machines-test-noos01", "machines-test-noos-001", "", "1.0.0")
+	createTestAssetWithExecution(t, db, "machines-test-linux02", "machines-test-linux-002", "Linux", "1.0.0")
+
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.GET("/v1/machines", GetMachines(db))
+
+	req, _ := http.NewRequest("GET", "/v1/machines?os=", nil)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	var machines []models.AssetInfo
+	if err := json.Unmarshal(w.Body.Bytes(), &machines); err != nil {
+		t.Fatalf("status %d, body %s: %v", w.Code, w.Body, err)
+	}
+	var got []string
+	for _, m := range machines {
+		if strings.HasPrefix(m.Hostname, "machines-test-") {
+			got = append(got, m.Hostname)
+		}
+	}
+	if len(got) != 1 || got[0] != "machines-test-noos01" {
+		t.Errorf("got %v, want only machines-test-noos01", got)
 	}
 }

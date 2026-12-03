@@ -45,18 +45,20 @@ const docTemplate = `{
                 "responses": {
                     "200": {
                         "description": "OK",
-                        "schema": {}
-                    },
-                    "400": {
-                        "description": "Invalid JSON input",
                         "schema": {
-                            "type": "string"
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/models.AssetInfo"
+                            }
                         }
                     },
                     "500": {
                         "description": "Database error",
                         "schema": {
-                            "type": "string"
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
                         }
                     }
                 }
@@ -282,13 +284,13 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "Operating System",
+                        "description": "Operating System; empty for assets that never reported one",
                         "name": "os",
                         "in": "query"
                     },
                     {
                         "type": "string",
-                        "description": "Agent Version",
+                        "description": "Agent Version; empty for assets that never reported one",
                         "name": "agent_version",
                         "in": "query"
                     }
@@ -296,18 +298,20 @@ const docTemplate = `{
                 "responses": {
                     "200": {
                         "description": "OK",
-                        "schema": {}
-                    },
-                    "400": {
-                        "description": "Invalid JSON input",
                         "schema": {
-                            "type": "string"
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/models.AssetInfo"
+                            }
                         }
                     },
                     "500": {
                         "description": "Database error",
                         "schema": {
-                            "type": "string"
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
                         }
                     }
                 }
@@ -819,6 +823,9 @@ const docTemplate = `{
         "models.AssetInfo": {
             "type": "object",
             "properties": {
+                "begin_time": {
+                    "type": "string"
+                },
                 "hostname": {
                     "type": "string"
                 },

@@ -60,9 +60,9 @@ func newMigrator(db *sql.DB) (*migrate.Migrate, error) {
 	return m, nil
 }
 
-// Migrate applies every pending migration. A database left dirty by an
-// interrupted migration is first forced back to its recorded version, so the
-// failed migration runs again.
+// Migrate applies every pending migration. A database left dirty by a failed
+// migration is first forced back to the version before it, so that migration
+// runs again: PostgreSQL rolled back the failed file as a whole.
 func Migrate(db *sql.DB) error {
 	m, err := newMigrator(db)
 	if err != nil {
@@ -75,8 +75,18 @@ func Migrate(db *sql.DB) error {
 		return fmt.Errorf("failed to get migration version: %w", err)
 	}
 	if dirty {
-		if err := m.Force(int(version)); err != nil {
-			return fmt.Errorf("failed to force migration version %d: %w", version, err)
+		all, err := availableMigrations()
+		if err != nil {
+			return err
+		}
+		previous := -1 // golang-migrate's "no migration applied"
+		for _, mig := range all {
+			if mig.Version < int(version) {
+				previous = mig.Version
+			}
+		}
+		if err := m.Force(previous); err != nil {
+			return fmt.Errorf("failed to force migration version %d: %w", previous, err)
 		}
 	}
 

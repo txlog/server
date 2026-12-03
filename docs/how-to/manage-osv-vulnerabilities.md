@@ -14,7 +14,7 @@ vulnerability database if the cached information is outdated or misaligned.
 If you want to pull down the newest vulnerabilities without waiting for the scheduled job:
 
 1. Log in to your Txlog **Admin** panel as an Administrator.
-2. In the OSV section, locate the **Run Manually Now** button.
+2. In the **Vulnerabilities** section, locate the **Run Manually Now** button.
 3. Click the button. A standard confirmation prompt will appear asking if you wish to proceed.
 4. Confirm the action. The server will launch a background process to fetch and process the current ecosystem mappings
    against the Google OSV API.
@@ -26,7 +26,7 @@ If you suspect data corruption, missing mapping for specific Linux environments,
 to repopulate all CVSS scores from zero:
 
 1. Log in to the **Admin** panel.
-2. Under the OSV options, click **Reset All Data & Rebuild**.
+2. In the **Vulnerabilities** section, click **Reset All Data & Rebuild**.
 3. A critical warning prompt will appear. **Proceeding will truncate the package vulnerabilities and vulnerabilities
    tables** and reset every transaction tracking score to `0`.
 4. After confirmation, the database is wiped clean and an intensive API data-fetch job starts.
@@ -46,13 +46,10 @@ to repopulate all CVSS scores from zero:
 
 ## How Vulnerability Counts Work
 
-### The Security Patch Badge
+### The Badges
 
-When a transaction is identified as a security patch, a red shield badge appears next to the transaction ID showing the
-number of unique vulnerabilities fixed. This badge is visible on the asset details page.
-
-A transaction is classified as a security patch when it results in a **net reduction** of known vulnerabilities — that
-is, when the packages removed or upgraded had more CVEs than the packages installed or upgraded to.
+On the asset details page, up to two badges appear next to each transaction ID: a green one with the number of
+vulnerabilities the transaction **fixed**, and a red one with the number it **introduced**.
 
 ### Counting Logic
 
@@ -61,24 +58,18 @@ advisory `ALSA-2025:23279` (AlmaLinux) or `RHSA-2025:23279` (Red Hat) affects fi
 `kernel-core`, `kernel-modules`, `kernel-modules-core`, `kernel-modules-extra`), it is counted as **1 vulnerability**,
 not 5.
 
-The scoreboard for each transaction is calculated as a delta:
+An advisory that affects both a build the transaction removed and a build it installed did not change, so it counts as
+neither fixed nor introduced:
 
-```text
-vulns_fixed = (unique CVEs in removed/upgraded-from packages) − (unique CVEs in installed/upgraded-to packages)
-```
+| Column                 | Counts                                                                          |
+| ---------------------- | ------------------------------------------------------------------------------- |
+| `vulns_fixed`          | Advisories that affect a removed build and no installed one.                    |
+| `vulns_introduced`     | Advisories that affect an installed build and no removed one.                   |
+| `critical_vulns_fixed` | The fixed advisories with Critical severity.                                    |
+| `risk_score_mitigated` | CVSS scores of the fixed advisories minus those of the introduced ones.         |
 
-For a pure removal (e.g., `dnf remove kernel-6.12.0`), the formula becomes:
-
-```text
-vulns_fixed = (unique CVEs in removed packages) − 0
-```
-
-### Fixed vs. Introduced
-
-- **Fixed**: The vulnerable package version was removed, upgraded, or obsoleted. The CVEs associated with the old
-  version are no longer present on the system.
-- **Introduced**: A package version with known vulnerabilities was installed or downgraded to. The CVEs associated with
-  the new version are now present on the system.
+"Removed" includes the old build of an upgrade or downgrade and a package made obsolete by another. "Installed" includes
+the new build of an upgrade or downgrade, and reinstalls.
 
 ### Severity Classification
 

@@ -7,7 +7,7 @@ for the steps to set it up, see
 [How to Configure LDAP Authentication](../how-to/configure-ldap.md).
 
 LDAP is one of two optional authentication backends, alongside OIDC. Both can be
-enabled at the same time, and both produce the same `models.User`. When neither
+enabled at the same time, and both produce the same `auth.User`. When neither
 is configured, the server runs with no authentication at all.
 
 ## The authentication flow

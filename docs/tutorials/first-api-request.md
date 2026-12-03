@@ -31,11 +31,11 @@ curl http://localhost:8080/v1/version
 
 ```json
 {
-  "version": "v1.0.0"
+  "version": "0.0-dev"
 }
 ```
 
-_(Note: The actual version number may vary depending on the build)._
+_(Note: `make run` builds a development version. Release builds answer with their number, such as `1.40.0`)._
 
 ## Step 2: List Machines
 
@@ -61,23 +61,28 @@ If you have agents reporting data, the response will look like this:
 [
   {
     "hostname": "server-01",
-    "machine_id": "a1b2c3d4-e5f6-7890-1234-567890abcdef"
+    "machine_id": "a1b2c3d4e5f678901234567890abcdef",
+    "begin_time": "2026-01-15T10:30:00Z"
   },
   {
     "hostname": "laptop-dev",
-    "machine_id": "f1e2d3c4-b5a6-0987-6543-210987fedcba"
+    "machine_id": "f1e2d3c4b5a609876543210987fedcba",
+    "begin_time": "2026-02-03T08:12:45Z"
   }
 ]
 ```
 
+`begin_time` is when the server first heard from the machine.
+
 ## Step 3: Filtering Results
 
-You can filter machines by Operating System or Agent Version using query parameters.
+You can filter machines by Operating System or Agent Version using query parameters. The value must be exactly what the
+agent reported, with spaces encoded as `%20`.
 
 Example: Filter by OS
 
 ```bash
-curl "http://localhost:8080/v1/machines?os=Linux"
+curl "http://localhost:8080/v1/machines?os=AlmaLinux%209.4"
 ```
 
 ## Summary

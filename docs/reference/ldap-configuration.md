@@ -22,7 +22,7 @@ pieces fit together see
 | `LDAP_GROUP_FILTER`  | No       | `(member=%s)` | Membership filter. `%s` is the user's DN or uid.                |
 
 \* At least one of `LDAP_ADMIN_GROUP` and `LDAP_VIEWER_GROUP` must be set, or
-no one can log in.
+the server does not start.
 
 There is no `LDAP_SKIP_TLS_VERIFY`. TLS certificates are always verified; trust
 your private CA on the Txlog Server host instead.
@@ -131,15 +131,17 @@ what decides whether you need a service account at all.
 
 ## When something fails
 
-| Symptom                                       | Look at                                                |
-| --------------------------------------------- | ------------------------------------------------------ |
-| Connection refused                            | `LDAP_HOST`, `LDAP_PORT`, firewall rules               |
-| "user not found"                              | `LDAP_BASE_DN` and `LDAP_USER_FILTER`                  |
-| "failed to bind with service account"         | `LDAP_BIND_DN` and `LDAP_BIND_PASSWORD`                |
-| "invalid credentials" for a valid user        | the user's own password; check for a locked account    |
-| "not a member of any authorized group"        | `LDAP_GROUP_FILTER`, and the group DNs                 |
-| Group check fails only with a service account | the service account's read access to the group subtree |
+The server logs each failed sign-in as `Login failed (<code>): <reason>`.
 
-Set `LOG_LEVEL=DEBUG` to see the base DN, the expanded filter and the result of
-each operation. For LDAP result codes, see
+| In the log                                    | Look at                                                  |
+| --------------------------------------------- | -------------------------------------------------------- |
+| `ldap_connection_error`                       | `LDAP_HOST`, `LDAP_PORT`, firewall rules, certificate    |
+| `ldap_bind_error`                             | `LDAP_BIND_DN` and `LDAP_BIND_PASSWORD`                  |
+| `user not found`                              | `LDAP_BASE_DN` and `LDAP_USER_FILTER`                    |
+| `User bind failed for <dn>`                   | the user's own password; check for a locked account      |
+| `not a member of any authorized group`        | `LDAP_GROUP_FILTER`, and the group DNs                   |
+| `Failed to check membership of <group>`       | that group's DN, and read access to the group subtree    |
+
+Set `LOG_LEVEL=DEBUG` to also see the base DN and the expanded filter of each
+user search. For LDAP result codes, see
 [LDAP Error Codes](ldap-error-codes.md).

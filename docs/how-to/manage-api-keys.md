@@ -13,11 +13,10 @@ revoke, and delete them.
 
 1. Log in to the Txlog Server.
 2. Navigate to the **Admin Panel** (usually `/admin`).
-3. Locate the **API Keys** section.
-4. Enter a **Name** for the new key (e.g., "Production Cluster A").
-5. Click **Create API Key**.
-6. **IMPORTANT**: A modal or message will appear showing the full API Key (e.g., `txlog_sk_...`). **Copy this key
-   immediately**. It will never be shown again.
+3. Open the **API Keys** section and click **Generate New Key**.
+4. Enter a **Key Name** with at least 3 characters (e.g., "Production Cluster A").
+5. Click **Generate Key**.
+6. **IMPORTANT**: The full API key (`txlog_...`) appears. **Copy this key immediately**. It will never be shown again.
 
 ## Revoking an API Key
 
@@ -25,8 +24,8 @@ Revoking a key prevents it from being used but keeps the record in the database 
 
 1. Go to the **Admin Panel**.
 2. Find the key in the list.
-3. Click the **Revoke** button.
-4. The key status will change to `Inactive`. Agents using this key will immediately receive `401 Unauthorized` errors.
+3. Click the **Revoke** button and confirm.
+4. The key status will change to `Revoked`. Agents using this key will immediately receive `401 Unauthorized` errors.
 
 ## Deleting an API Key
 

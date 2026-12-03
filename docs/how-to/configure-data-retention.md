@@ -9,10 +9,14 @@ The retention policy is controlled by two environment variables:
 
 ### 1. `CRON_RETENTION_DAYS`
 
-Defines how many days of data to keep.
+Defines how many days of executions (agent check-ins) to keep.
 
 - **Default**: `7`
-- **Example**: Set to `30` to keep data for a month.
+- **Example**: Set to `30` to keep executions for a month.
+- A value that is not a whole number keeps every execution.
+
+Transactions do not expire. The job only deletes those of machines that were replaced more than 90 days ago and have no
+active asset.
 
 ### 2. `CRON_RETENTION_EXPRESSION`
 
@@ -41,6 +45,6 @@ Defines **when** the cleanup job runs (Cron syntax).
 Check the server logs for the "Housekeeping" task. You should see entries like:
 
 ```text
-[INFO] Housekeeping: executing task...
-[INFO] Housekeeping: executions older than 30 days are deleted.
+time=2026-12-06T03:00:00.000Z level=INFO msg="Housekeeping: executing task..."
+time=2026-12-06T03:00:00.120Z level=INFO msg="Housekeeping: executions older than 30 days are deleted."
 ```

@@ -7,7 +7,8 @@ end of this guide, you will have a running server connected to a local database,
 
 Before you begin, ensure you have the following installed:
 
-- **Go** (version 1.22 or higher)
+- **Go** (version 1.27 or higher)
+- **Node.js** and **npm** (to build the CSS)
 - **Docker** (to run the database)
 - **Make** (to run build commands)
 - **Git**
@@ -74,7 +75,8 @@ CRON_OSV_EXPRESSION=0 4 * * *
 
 ## Step 4: Install Dependencies and Tools
 
-The project uses `air` for live reloading and `swag` for API documentation. Install them using the provided commands:
+The project uses `air` for live reloading, `swag` for API documentation and Tailwind CSS for the dashboard. Install them
+using the provided commands:
 
 ```bash
 # Install Air (for live reload)
@@ -82,6 +84,9 @@ curl -fsSL https://install.rda.run/air-verse/air@latest! | bash
 
 # Install Swaggo (for API docs)
 curl -fsSL https://install.rda.run/swaggo/swag@latest! | bash
+
+# Install Tailwind CSS
+npm install
 ```
 
 ## Step 5: Run the Server
@@ -97,10 +102,10 @@ You should see output indicating the server has started:
 
 ```text
 ...
-[INFO] server/main.go:47: Logger initialized
-[INFO] server/main.go:53: Database connected
-[INFO] server/scheduler/main.go:31: Scheduler: started.
-[INFO] server/main.go:80: No authentication configured - API endpoints accessible without API key
+time=... level=INFO msg="Database: connection established."
+time=... level=INFO msg="Migrations: schema is up to date."
+time=... level=INFO msg="Scheduler: started."
+time=... level=INFO msg="No authentication configured - API endpoints accessible without API key"
 [GIN-debug] Listening and serving HTTP on :8080
 ```
 

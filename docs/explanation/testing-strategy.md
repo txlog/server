@@ -1,292 +1,56 @@
-# Testing Guide for Txlog Server
+# Testing Strategy
 
-This document describes the test suite for the Txlog Server asset management system.
+This document explains how the Txlog Server test suite is organized and why. To run it, see
+[How to Run Tests](../how-to/run-tests.md).
 
-## Overview
+## A Real Database, Not Mocks
 
-The test suite covers the complete asset management lifecycle introduced in the v2 branch, including asset creation,
-updates, replacements, and deactivation logic.
+Most of the server's logic is SQL: which asset is active, which build is installed, what a transaction fixed. A mocked
+database would accept a query that PostgreSQL rejects, so the tests run against a real one.
 
-## Test Categories
+Two decisions keep that practical:
 
-### 1. Unit Tests (`models/asset_manager_test.go`)
+- **The suite prepares its own schema.** Each package with database tests calls `testdb.EnsureSchema` from `TestMain`,
+  which applies the same migrations the server applies at startup. An empty database is enough, and every run also tests
+  the migrations.
+- **A missing database skips tests instead of failing them.** A contributor without PostgreSQL can still run the rest.
+  `make test` provides a database and sets `TXLOG_TEST_REQUIRE_DB`, which turns an unreachable one into a failure, so a
+  broken setup cannot pass as a successful run.
 
-Tests `models.UpsertAsset`, which keeps one active asset per hostname and per `machine_id`:
+## What Each Package Tests
 
-- **Asset Creation**: Creating new assets with initial state
-- **Asset Updates**: Updating existing assets' `last_seen` timestamp
-- **Asset Replacement**: Deactivating old assets when hostname reports with new `machine_id`
-- **Asset Reactivation**: Reactivating previously inactive assets
-- **Execution report**: a transaction does not overwrite the OS, agent version or restart state an execution reported
+| Package              | What it covers                                                                              |
+| :------------------- | :------------------------------------------------------------------------------------------ |
+| `auth`               | Linking OIDC accounts, and reading LDAP names.                                              |
+| `controllers`        | Dashboard pages, rendered with the real templates.                                          |
+| `controllers/api/v1` | The REST API: what each endpoint stores, returns and refuses.                               |
+| `database`           | Advisory locks, and running a failed migration again.                                       |
+| `models`             | The asset lifecycle (`UpsertAsset`) and the topology templates.                             |
+| `scheduler`          | Data retention, default schedules and dashboard statistics.                                 |
+| `tests`              | Scenarios with several steps, such as an asset that is replaced and comes back.             |
+| `util`               | Template functions. No database needed.                                                     |
+| `vulnerabilities`    | Severity of an advisory, and the counts of fixed and introduced vulnerabilities.            |
 
-**Run with**:
+HTTP handlers are tested through a Gin router with `httptest`, so a test sends a request and checks the response and the
+stored rows. It does not call the functions behind the handler, which can change freely.
 
-```bash
-go test ./models -v
-```
+## Sharing One Database
 
-### 2. Controller Tests (`controllers/`)
-
-#### Root Controller Tests (`controllers/root_controller_test.go`)
-
-Tests dashboard and statistics functions:
-
-- `getTotalActiveAssets()` - Real-time active asset count
-- `getAssetsByOS()` - Asset distribution by operating system
-- `getAssetsByAgentVersion()` - Asset distribution by agent version
-- `getDuplicatedAssets()` - Detection of hostname duplicates
-- `getMostUpdatedPackages()` - Top 10 most updated packages
-- `getStatistics()` - Cached statistics retrieval
-- Assets index query validation with various filters
-
-**Coverage**: 7 test cases + query validation tests
-
-**Run with**:
-
-```bash
-go test ./controllers -v
-```
-
-#### Assets Controller Tests (`controllers/assets_controller_test.go`)
-
-Tests the assets web interface endpoints:
-
-- `GetAssetsIndex()` - Asset listing with filters (search, restart, inactive)
-- `DeleteMachineID()` - Asset and related data deletion
-- `GetMachineID()` - Asset detail view with execution history
-
-**Coverage**: 11 test cases covering all filter combinations
-
-**Run with**:
-
-```bash
-go test ./controllers -v -run TestGetAssetsIndex
-```
-
-### 3. API Tests (`controllers/api/v1/`)
-
-#### Executions Controller Tests (`executions_controller_test.go`)
-
-Tests the POST `/v1/executions` endpoint:
-
-- Asset creation on new execution
-- Asset update on repeated execution
-- Asset replacement when `machine_id` changes
-- Error handling (invalid JSON)
-- Null timestamp handling
-
-**Coverage**: 6 test cases
-
-**Run with**:
-
-```bash
-go test ./controllers/api/v1 -v -run TestPostExecutions
-```
-
-#### Machines Controller Tests (`machines_controller_test.go`)
-
-Tests the GET `/v1/machines` endpoint:
-
-- Listing all active assets
-- Filtering by OS
-- Filtering by agent version
-- Combined filters
-- Exclusion of inactive assets
-
-**Coverage**: 6 test cases
-
-**Run with**:
-
-```bash
-go test ./controllers/api/v1 -v -run TestGetMachines
-```
-
-### 4. Integration Tests (`tests/`)
-
-#### Full Lifecycle Test (`integration_test.go`)
-
-End-to-end test of asset lifecycle:
-
-- Create initial asset
-- Replace asset with new `machine_id`
-- Verify old asset is inactive
-- Verify new asset is active
-
-**Coverage**: 1 comprehensive scenario
-
-#### Asset Scenarios Tests (`asset_scenarios_test.go`)
-
-Complex multi-step scenarios:
-
-- **Multiple Replacements**: Sequential machine replacements
-- **Concurrent Updates**: Simulating rapid successive updates
-- **Asset Reactivation**: Moving assets between hostnames
-- **History Preservation**: Verifying complete audit trail
-- **Database Constraints**: Validating business rules
-- **Edge Cases**: Older timestamps, non-existent assets
-
-**Coverage**: 9 integration scenarios
-
-**Run with**:
-
-```bash
-go test ./tests -v
-```
-
-## Database Requirements
-
-All tests require a PostgreSQL test database:
-
-```bash
-# Connection string used by tests
-host=localhost port=5432 user=postgres password=postgres dbname=txlog_test sslmode=disable
-```
-
-Tests will **skip gracefully** if the database is not available.
-
-### Setting Up Test Database
-
-```bash
-# Create test database
-createdb txlog_test
-
-# Run migrations (from main code)
-# Tests expect the assets table to exist
-```
-
-## Test Data Cleanup
-
-All tests use unique prefixes to avoid conflicts:
-
-- Unit tests: `test-*`
-- API tests: `api-test-*`, `machines-test-*`
-- Controller tests: `assets-ctrl-test-*`
-- Integration tests: `integration-test-*`
-
-Tests clean up their data using `defer` statements.
-
-## Running All Tests
-
-```bash
-# Run all tests
-go test ./... -v
-
-# Run with coverage
-go test ./models ./controllers ./controllers/api/v1 ./tests -cover
-
-# Run specific test
-go test ./models -v -run TestUpsertAsset_NewAsset
-
-# Run with short mode (skip integration tests)
-go test ./... -short
-```
-
-## Test Patterns
-
-### 1. Database Test Setup
-
-`testdb.Open(t)` (`internal/testdb`) connects to `txlog_test` and skips the
-test when PostgreSQL is unreachable.
-
-### 2. Data Cleanup
+All packages use the same `txlog_test` database, and Go runs packages in parallel. Each test therefore uses machine IDs
+and hostnames with a prefix of its own (such as `scheduler-test-`), and deletes only those when it ends:
 
 ```go
-func cleanupTestData(t *testing.T, db *sql.DB) {
-    _, err := db.Exec("DELETE FROM assets WHERE hostname LIKE 'test-%'")
-    if err != nil {
-        t.Logf("Warning: Failed to cleanup: %v", err)
-    }
-}
-
 func TestSomething(t *testing.T) {
-    db := testdb.Open(t)
+    db := testdb.Open(t) // skips the test when PostgreSQL is unreachable
     defer db.Close()
     defer cleanupTestData(t, db)
     // ... test code
 }
 ```
 
-### 3. Transaction-based Tests
+A test must not assume that a table is empty, or count rows that it did not create.
 
-```go
-func TestAssetOperation(t *testing.T) {
-    db := testdb.Open(t)
-    defer db.Close()
-    defer cleanupTestData(t, db)
+## What Makes a Good Test Here
 
-    tx, _ := db.Begin()
-    defer tx.Rollback()
-
-    err := models.UpsertAsset(tx, "hostname", "machine_id", time.Now(), nil)
-    if err != nil {
-        t.Fatalf("Failed: %v", err)
-    }
-
-    if err := tx.Commit(); err != nil {
-        t.Fatalf("Failed to commit: %v", err)
-    }
-
-    // Verify results
-}
-```
-
-## Coverage Goals
-
-Target coverage for features in v2 branch:
-
-- ✅ Models: 80%+ coverage (9 tests)
-- ✅ Controllers: 60%+ coverage (18 tests for assets)
-- ✅ API: 70%+ coverage (12 tests)
-- ✅ Integration: End-to-end scenarios (10 tests)
-
-**Total**: 49 test cases covering asset management
-
-## CI/CD Integration
-
-Tests are designed to work in CI/CD pipelines:
-
-- Skip gracefully if database unavailable
-- Use unique test data prefixes
-- Clean up data automatically
-- Exit codes: 0 = pass/skip, 1 = fail
-
-## Troubleshooting
-
-### Tests are skipped
-
-- Ensure PostgreSQL is running: `pg_isready`
-- Verify test database exists: `psql -l | grep txlog_test`
-- Check connection string in test files
-
-### Tests fail with "relation does not exist"
-
-- Run migrations on test database
-- Ensure assets table is created
-
-### Tests fail with "duplicate key"
-
-- Check if test cleanup is working
-- Manually clean test data: `DELETE FROM assets WHERE hostname LIKE 'test-%'`
-
-### Template loading errors
-
-- Ensure template files exist in `templates/` directory
-- Run tests from repository root directory
-
-## Future Improvements
-
-- [ ] Add benchmarks for query performance
-- [ ] Add concurrent access stress tests
-- [ ] Mock database for faster unit tests
-- [ ] Add API endpoint tests with `httptest.Server`
-- [ ] Add property-based testing for edge cases
-
-## Contributing
-
-When adding new features:
-
-1. Write tests first (TDD approach)
-2. Use unique test data prefixes
-3. Clean up in `defer` statements
-4. Skip gracefully if dependencies unavailable
-5. Document complex test scenarios
+A test should fail when behavior breaks, and only then. Prefer one that sends a request or calls an exported function
+and checks the result. Avoid one that repeats the implementation, since it passes whatever the code does.

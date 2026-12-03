@@ -4,19 +4,19 @@ Configuration reference for Txlog Server.
 
 ## General
 
-| Variable    | Default   | Description                                                                                         |
-| :---------- | :-------- | :-------------------------------------------------------------------------------------------------- |
-| `INSTANCE`  | -         | Name of the environment (e.g., "Production"). Displayed in UI.                                      |
-| `LOG_LEVEL` | `INFO`    | Logging verbosity (`DEBUG`, `INFO`, `WARN`, `ERROR`).                                               |
-| `GIN_MODE`  | `release` | Gin framework mode (`debug`, `release`). In `release` mode, session cookies are marked as `Secure`. |
-| `PORT`      | `8080`    | HTTP port to listen on.                                                                             |
+| Variable    | Default   | Description                                                                               |
+| :---------- | :-------- | :---------------------------------------------------------------------------------------- |
+| `INSTANCE`  | -         | Name of the environment (e.g., "Production"). Displayed in UI.                            |
+| `LOG_LEVEL` | `INFO`    | Logging verbosity (`DEBUG`, `INFO`, `WARN`, `ERROR`).                                     |
+| `GIN_MODE`  | `release` | Gin framework mode (`debug`, `release`). Cookies are marked `Secure` unless it is `debug`. |
+| `PORT`      | `8080`    | HTTP port to listen on.                                                                   |
 
 ## Database
 
 | Variable         | Required | Description                                     |
 | :--------------- | :------- | :---------------------------------------------- |
 | `PGSQL_HOST`     | Yes      | Database hostname or IP.                        |
-| `PGSQL_PORT`     | Yes      | Database port (default `5432`).                 |
+| `PGSQL_PORT`     | Yes      | Database port (usually `5432`).                 |
 | `PGSQL_USER`     | Yes      | Database username.                              |
 | `PGSQL_PASSWORD` | Yes      | Database password.                              |
 | `PGSQL_DB`       | Yes      | Database name.                                  |
@@ -48,9 +48,11 @@ Configuration reference for Txlog Server.
 
 ## Scheduler & Retention
 
+See [Configure Data Retention](../how-to/configure-data-retention.md) for what the cleanup job deletes.
+
 | Variable                    | Default     | Description                                        |
 | :-------------------------- | :---------- | :------------------------------------------------- |
-| `CRON_RETENTION_DAYS`       | `7`         | Days to keep execution history.                    |
+| `CRON_RETENTION_DAYS`       | `7`         | Days to keep execution history (a whole number).   |
 | `CRON_RETENTION_EXPRESSION` | `0 2 * * *` | Cron schedule for cleanup job.                     |
 | `CRON_STATS_EXPRESSION`     | `0 * * * *` | Cron schedule for statistics calculation.          |
 | `CRON_OSV_EXPRESSION`       | `0 4 * * *` | Cron schedule for the OSV vulnerability data sync. |

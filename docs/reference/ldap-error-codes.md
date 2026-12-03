@@ -8,7 +8,7 @@ Server, and which setting to look at. For the settings themselves see the
 
 | Code | Name                   | What it means                        | Where to look                                 |
 | ---- | ---------------------- | ------------------------------------ | --------------------------------------------- |
-| 0    | Success                | The operation worked                 | —                                             |
+| 0    | Success                | The operation worked                 | -                                             |
 | 32   | No Such Object         | A DN does not exist                  | `LDAP_BASE_DN`, `LDAP_BIND_DN`, the group DNs |
 | 34   | Invalid DN Syntax      | A DN is malformed                    | Missing or stray commas in a DN               |
 | 49   | Invalid Credentials    | A bind was refused                   | The password, or a locked account             |
@@ -20,16 +20,14 @@ Server, and which setting to look at. For the settings themselves see the
 ## Code 32: No Such Object
 
 By far the most common. It means one of the DNs in your configuration points at
-something that is not there. Four settings can produce it, and the message alone
-does not say which — enable `LOG_LEVEL=DEBUG` and match the log line:
+something that is not there. Four settings can produce it, and the log line the
+code appears in says which:
 
-| Log message                                | Wrong DN     | Variable            |
-| ------------------------------------------ | ------------ | ------------------- |
-| `LDAP user search: baseDN=...`             | Base DN      | `LDAP_BASE_DN`      |
-| `Binding with service account: ...`        | Bind DN      | `LDAP_BIND_DN`      |
-| `LDAP search failed: ... filter=(uid=...)` | Base DN      | `LDAP_BASE_DN`      |
-| `Failed to check admin group membership`   | Admin group  | `LDAP_ADMIN_GROUP`  |
-| `Failed to check viewer group membership`  | Viewer group | `LDAP_VIEWER_GROUP` |
+| Log message                                   | Wrong DN                 | Variable                                  |
+| --------------------------------------------- | ------------------------ | ----------------------------------------- |
+| `Login failed (ldap_bind_error): ...`         | Bind DN                  | `LDAP_BIND_DN`                            |
+| `LDAP search failed: ...`                     | Base DN                  | `LDAP_BASE_DN`                            |
+| `Failed to check membership of <group>: ...`  | The group it names       | `LDAP_ADMIN_GROUP` or `LDAP_VIEWER_GROUP` |
 
 Then confirm the DN exists, using the same credentials the server uses:
 
@@ -68,10 +66,10 @@ LDAP_BASE_DN=ou=users,dc=example,dc=com     # right
 
 The bind was refused. Which bind matters:
 
-- During the **user search**, it is the service account: `LDAP_BIND_DN` or
+- `Login failed (ldap_bind_error)` is the service account: `LDAP_BIND_DN` or
   `LDAP_BIND_PASSWORD` is wrong.
-- During **authentication**, it is the user's own password — or their account
-  is locked, disabled or expired in the directory.
+- `User bind failed for <dn>` is the user's own password, or their account is
+  locked, disabled or expired in the directory.
 
 Test the service account on its own:
 
@@ -104,10 +102,10 @@ disabled.
 
 ## Diagnosing anything else
 
-1. Set `LOG_LEVEL=DEBUG` and restart. The logs print the base DN, the expanded
-   filter and the outcome of every LDAP operation.
+1. Set `LOG_LEVEL=DEBUG` and restart. The logs then also print the base DN and
+   the expanded filter of every user search.
 2. Reproduce the failing login.
-3. Reproduce the same operation with `ldapsearch`, using the credentials from
-   the log line. `ldapsearch` reports the numeric result code directly.
+3. Reproduce the same operation with `ldapsearch`, using the base DN and filter
+   from the log. `ldapsearch` reports the numeric result code directly.
 4. Apache Directory Studio (<https://directory.apache.org/studio/>) is worth
    installing if you need to browse the tree visually to find the right DNs.

@@ -22,10 +22,10 @@ graph LR
 
 ## Technology Stack
 
-- **Language**: Go (Golang) 1.22+
+- **Language**: Go (Golang) 1.27+
 - **Web Framework**: Gin (High-performance HTTP web framework)
 - **Database**: PostgreSQL 13+
-- **Frontend**: Server-side rendered HTML (Go Templates) with vanilla CSS/JS.
+- **Frontend**: Server-side rendered HTML (Go Templates) with Tailwind CSS and vanilla JS.
 - **Scheduling**: Internal Go routines with distributed locking.
 
 ## Key Design Decisions
@@ -52,8 +52,8 @@ statistics calculation.
 - **Challenge**: In a high-availability deployment (e.g., Kubernetes with 3 replicas), we cannot have all 3 instances
   running the cleanup job simultaneously.
 - **Solution**: **PostgreSQL advisory locks**.
-  - `scheduler.withLock` wraps every job in `pg_try_advisory_lock`, keyed by a hash of the job name. The instance that
-    takes the lock runs the job; the others return immediately.
+  - `database.WithLock` wraps every job that touches the database in `pg_try_advisory_lock`, keyed by a hash of the job
+    name. The instance that takes the lock runs the job; the others return immediately.
   - The lock is held on a connection pinned for the duration of the job, because an advisory lock belongs to the
     session that took it.
   - That session is also what makes the lock self-cleaning: if an instance dies mid-job, PostgreSQL releases the lock
@@ -64,9 +64,8 @@ statistics calculation.
 
 To ensure system resilience under heavy load and prevent resource exhaustion:
 
-- All database queries and transactions are strictly context-aware (`QueryContext`, `BeginTx`).
-- This allows operations to be immediately canceled if the client disconnects or if a request times out, preventing
-  goroutine leaks and database connection pool starvation.
+- The queries behind the dashboard pages and the API's read endpoints carry the request's context (`QueryContext`).
+- They are canceled if the client disconnects, so an abandoned page does not keep a database connection busy.
 - The architecture uses dependency injection for database connections, decoupling controllers and scheduled jobs from
   global state and improving testability.
 
@@ -75,14 +74,15 @@ To ensure system resilience under heavy load and prevent resource exhaustion:
 The system supports a hybrid authentication model to cater to different user needs:
 
 - **OIDC/LDAP**: For Humans (web interface). Integrates with enterprise identity providers.
+- **API keys**: For agents and scripts (`/v1`), required as soon as OIDC or LDAP is configured.
 - **No-Auth Mode**: For local development or isolated networks, reducing friction during initial setup.
 
 ## Security Principles
 
 The server implements several layers of security hardening:
 
-1. **Cookie Security**: All session and authentication cookies are protected with `SameSite=Lax`. When the server is
-   running in production mode (`GIN_MODE=release`), cookies are also marked as `Secure`.
+1. **Cookie Security**: All session and authentication cookies are protected with `SameSite=Lax`. Cookies are
+   also marked as `Secure`, except in debug mode (`GIN_MODE=debug`).
 2. **CSRF Mitigation**: State-mutating operations use `POST` requests, which are protected by the `SameSite=Lax` cookie
    policy.
 3. **No-Leak Error Handling**: API responses to clients use generic error messages. Detailed database or internal errors
@@ -96,15 +96,15 @@ The server implements several layers of security hardening:
 
 ### Ingestion Pipeline
 
-1. **Agent** sends a JSON payload to `/v1/executions`.
-2. **Controller** (`controllers/api/v1/executions_controller.go`) validates the JSON.
-3. **Asset Manager** updates the asset state (create/update/replace).
-4. **Transaction Manager** inserts new transactions and links them to the asset.
-5. **Response**: Server returns 200 OK.
+1. **Agent** asks `GET /v1/transactions/ids` which transactions the server already has.
+2. **Agent** sends each missing transaction, with its items, to `POST /v1/transactions`.
+3. **Agent** reports the run itself to `POST /v1/executions`, with the OS, agent version and restart state.
+4. Both `POST` handlers call `models.UpsertAsset` to create, update or replace the asset, in the same database
+   transaction as the data they store.
 
 ### Visualization
 
 1. **User** requests the dashboard (`/`).
-2. **Controller** queries the database for aggregated statistics (cached for performance).
+2. **Controller** queries the database. Monthly totals come from the `statistics` table, which the scheduler updates.
 3. **Template Engine** renders the HTML with the data.
-4. **Browser** displays the page (no client-side fetching for initial load).
+4. **Browser** displays the page. A few panels, such as the anomaly report, then load their data from `/v1`.

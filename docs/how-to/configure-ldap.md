@@ -79,19 +79,19 @@ the admin panel; a user in the viewer group should not.
 
 ## Troubleshooting
 
-Set `LOG_LEVEL=DEBUG` first — the logs name the base DN, the expanded filter and
-the failing operation, which is usually enough to identify the wrong variable.
+Each failed sign-in leaves a `Login failed (<code>): <reason>` line in the server
+log. Set `LOG_LEVEL=DEBUG` to also see the base DN and the expanded filter.
 
-- **"user not found"** — `LDAP_BASE_DN` does not contain the user, or
+- **`user not found`**: `LDAP_BASE_DN` does not contain the user, or
   `LDAP_USER_FILTER` names the wrong attribute. Repeat the step 1 search with
   the exact filter you configured.
-- **"failed to bind with service account"** — wrong `LDAP_BIND_DN` or
-  `LDAP_BIND_PASSWORD`.
-- **"not a member of any authorized group"** — the user authenticated, so the
+- **`ldap_bind_error`**: wrong `LDAP_BIND_DN` or `LDAP_BIND_PASSWORD`.
+- **`not a member of any authorized group`**: the user authenticated, so the
   password is fine. Either the group DN is wrong or `LDAP_GROUP_FILTER` does
   not match how the group stores members: `posixGroup` uses `memberUid` with a
   bare uid, everything else uses `member` with a full DN.
-- **Connection refused** — `LDAP_HOST`, `LDAP_PORT` or a firewall.
+- **`ldap_connection_error`**: `LDAP_HOST`, `LDAP_PORT`, a firewall, or a
+  certificate the server does not trust.
 
 For LDAP result codes such as 32, 49 and 50, see
 [LDAP Error Codes](../reference/ldap-error-codes.md).

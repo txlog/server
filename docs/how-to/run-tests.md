@@ -4,7 +4,13 @@ Txlog Server has a comprehensive test suite covering models, controllers, and in
 
 ## Running All Tests
 
-To run the entire test suite:
+To run the entire test suite against a throwaway PostgreSQL container (requires Podman):
+
+```bash
+make test
+```
+
+To use a PostgreSQL of your own (see [Test Database](#test-database)):
 
 ```bash
 go test ./...
@@ -26,7 +32,8 @@ go test ./models -v -run TestUpsertAsset
 
 ## Test Database
 
-The tests require a PostgreSQL database. By default, they expect a database named `txlog_test` on localhost.
+Most tests need PostgreSQL and are skipped when it is unreachable. `make test` provides it. Otherwise, the tests expect
+a database named `txlog_test` on localhost. It can be empty, since the tests apply the migrations themselves.
 
 1. **Create the Test Database**:
 
@@ -39,12 +46,12 @@ The tests require a PostgreSQL database. By default, they expect a database name
 2. **Connection String**: The tests use the following default connection string:
    `host=localhost port=5432 user=postgres password=postgres dbname=txlog_test sslmode=disable`
 
-   If your local setup is different, you may need to modify the `setupTestDB` helper in the test files.
+   If your local setup is different, change `ConnString` in `internal/testdb/testdb.go`.
 
 ## Integration Tests
 
-Integration tests in the `tests/` directory simulate full user scenarios. They are slower but verify the system
-end-to-end.
+Integration tests in the `tests/` directory follow an asset through several steps, such as being replaced and
+reactivated.
 
 ```bash
 go test ./tests -v

@@ -50,7 +50,9 @@ spec:
                 secretKeyRef:
                   name: txlog-secrets
                   key: db-password
-          # Add OIDC/LDAP env vars here if needed
+            - name: PGSQL_SSLMODE
+              value: "require" # "disable" if your database has no TLS
+            # Add OIDC, LDAP or CRON_* variables here if needed
           livenessProbe:
             httpGet:
               path: /health
@@ -71,6 +73,8 @@ spec:
       targetPort: 8080
   type: ClusterIP
 ```
+
+Every other variable is optional: see the [environment variables reference](../reference/environment-variables.md).
 
 ## Steps to Deploy
 

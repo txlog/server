@@ -41,7 +41,7 @@ This repository contains the code for the Txlog Server.
 docker pull ghcr.io/txlog/server:main
 
 docker run -d -p 8080:8080 \
-  -e INSTANCE=Datacenter 001 \
+  -e INSTANCE="Datacenter 001" \
   -e LOG_LEVEL=INFO \
   -e PGSQL_HOST=postgres.example.com \
   -e PGSQL_PORT=5432 \
@@ -50,9 +50,9 @@ docker run -d -p 8080:8080 \
   -e PGSQL_PASSWORD=your_db_password \
   -e PGSQL_SSLMODE=require \
   -e CRON_RETENTION_DAYS=7 \
-  -e CRON_RETENTION_EXPRESSION=0 2 * * * \
-  -e CRON_STATS_EXPRESSION=0 * * * * \
-  -e CRON_OSV_EXPRESSION=0 4 * * * \
+  -e CRON_RETENTION_EXPRESSION="0 2 * * *" \
+  -e CRON_STATS_EXPRESSION="0 * * * *" \
+  -e CRON_OSV_EXPRESSION="0 4 * * *" \
   ghcr.io/txlog/server:main
 ```
 
@@ -114,13 +114,13 @@ spec:
         - name: PGSQL_SSLMODE
           value: "require"
         - name: CRON_RETENTION_DAYS
-          value: 7
+          value: "7"
         - name: CRON_RETENTION_EXPRESSION
-          value: 0 2 * * *
+          value: "0 2 * * *"
         - name: CRON_STATS_EXPRESSION
-          value: 0 * * * *
+          value: "0 * * * *"
         - name: CRON_OSV_EXPRESSION
-          value: 0 4 * * *
+          value: "0 4 * * *"
 ```
 
 </details>
@@ -244,7 +244,7 @@ The source CSS is in `static/css/input.css`. The compiled output is `static/css/
 
 ### Authentication Configuration
 
-Txlog Server supports three authentication modes:
+Txlog Server supports these authentication modes:
 
 1. **No Authentication** (Default): If neither OIDC nor LDAP is configured, the
    server runs without authentication

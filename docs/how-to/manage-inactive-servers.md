@@ -10,7 +10,7 @@ reporting data.
 
 ## When to Use This Feature
 
-You should use the Inactive Server Cleanup feature when:
+You should use the inactive asset cleanup when:
 
 - You have recently migrated workloads and terminated old VMs.
 - Your dashboard shows a high number of "Inactive" or "Stale" assets.
@@ -19,20 +19,19 @@ You should use the Inactive Server Cleanup feature when:
 
 ## Performing the Cleanup
 
-The cleanup operation identifies any server that has not sent an execution
-payload (check-in) in the last **15 days**.
+The cleanup operation identifies any active asset that has not sent data (an
+execution or a transaction) in the last **15 days**.
 
 To perform the cleanup:
 
 1. Log in to the **Administration Panel**.
-2. Navigate to the **Settings** or **Database Management** section.
-3. Locate the **Inactive Server Cleanup** tool.
-4. The UI will display a preview of how many servers are currently considered
-   inactive (not seen in > 15 days).
-5. Click the button to confirm the cleanup.
+2. Open the **Housekeeping** section.
+3. Under **Cleanup Inactive Assets**, check how many assets are currently
+   considered inactive.
+4. Click the **Cleanup** button and confirm.
 
-> [!CAUTION] **Data Destruction:** This operation is irreversible. It performs a
-> cascading delete in a single database transaction. When an inactive server is
+> [!CAUTION] **Data Destruction:** This operation is irreversible. It deletes
+> everything in a single database transaction. When an inactive server is
 > deleted, all of its associated data is permanently removed, including:
 >
 > - Its entry in the `assets` table.

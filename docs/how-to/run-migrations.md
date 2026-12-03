@@ -5,8 +5,8 @@ Database migrations are essential when upgrading the Txlog Server to a new versi
 ## Method 1: Automatic on Startup (Default)
 
 The server applies every pending migration when it starts. `ConnectDatabase()` runs them before serving traffic, so
-deploying a new version is enough to bring the schema up to date; there is no manual step. If the database is marked
-dirty from an earlier failure, startup forces it back to its current version first and then continues.
+deploying a new version is enough to bring the schema up to date; there is no manual step. If an
+earlier migration failed and left the database marked dirty, that migration runs again first.
 
 Failures are logged and do **not** stop the server, so check the startup log after deploying a version that changes the
 schema.
@@ -16,11 +16,9 @@ schema.
 Useful when the schema changed but restarting the server is inconvenient, or to inspect what is pending.
 
 1. Log in to the **Admin Panel** (`/admin`) as an administrator.
-2. Locate the **Migration Status** section.
-   - It will show the "Current Version" and a list of "Pending Migrations".
-3. If there are pending migrations, a **Run Migrations** button will be visible.
-4. Click **Run Migrations**.
-5. The page will reload, and the status should show all migrations as "Applied".
+2. Open the **Migrations** section. It shows the current version and lists every migration as "Applied" or "Pending".
+3. Click **Run All Migrations** and confirm. On a database in a dirty state the button is **Force Clean & Run**.
+4. The page reloads, and every migration should be listed as "Applied".
 
 ## Writing a New Migration
 
@@ -45,5 +43,6 @@ the existing order is correct, but do not copy them.
 
 ## Troubleshooting
 
-- **"Dirty Database"**: If a migration fails halfway, the database might be marked as "dirty". You may need to manually
-  fix the schema or update the `schema_migrations` table in the database to resolve this.
+- **"Dirty state"**: A migration failed. PostgreSQL rolled back the whole file, so there is nothing to undo by hand. The
+  server log has the reason in a `Migrations: failed to apply migrations: ...` line. Fix the cause, then restart the
+  server or click **Force Clean & Run** to run that migration again.

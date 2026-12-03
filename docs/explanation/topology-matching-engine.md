@@ -1,72 +1,60 @@
 # Topology Matching Engine
 
-The Topology Matching Engine is responsible for translating raw hostnames into
-structured, searchable dimensions (such as environments, services, and sequence
-numbers) that the dashboard can consume.
+The topology matching engine sorts assets into **environments**, **services**
+and **pods** by looking only at their hostnames. The agent reports nothing about
+topology, and nothing about it is stored on the asset: the server works it out
+each time a page needs it, so a configuration change applies to the whole fleet
+at once.
 
-By abstracting away the rigidity of delimiter-specific formats, the engine
-provides a flexible, positional matching system that intelligently groups assets
-regardless of how their hostnames are constructed.
+To set it up, see
+[How to Configure Topology Templates](../how-to/configure-topology-templates.md).
 
-## From Static Regex to Dynamic Delimiters
+## Two Separate Questions
 
-Historically, the system relied on static, hardcoded regular expressions to
-extract data from hostnames. These patterns expected a strict, predefined order
-of elements and rigid delimiters (like hyphens or periods). If an organization
-used a different naming convention, the parser would fail to categorize the
-server correctly.
+The engine asks two questions about each hostname, and answers them
+independently.
 
-To address this, the engine now utilizes a **"grep-like" dynamic pattern
-resolution system**. Rather than relying on static regex capture groups, the
-engine dynamically builds search patterns at runtime based on the actual
-services and environments registered in the database.
+| Question                       | Answered by                          |
+| ------------------------------ | ------------------------------------ |
+| Is it in the topology? Which pod? | The hostname templates            |
+| Which environment? Which service? | The match values                  |
 
-## The Positional Pipeline
+Keeping them apart means that a template only has to describe the shape of a
+hostname. One template can cover every service that follows the same naming
+convention.
 
-The engine evaluates hostnames through a series of prioritized steps, rather
-than attempting to parse the entire string at once. This ensures robustness even
-in mixed-format environments.
+## Templates: Shape and Pod
 
-1. **Global Longest Match Extraction:** The engine queries the database for
-   known environment and service identifiers. It searches the hostname string
-   for these identifiers, prioritizing the longest matches first. This prevents
-   overlapping substrings (e.g., matching "api" when the actual service is
-   "api-gateway") from causing false positives.
-2. **Positional Anchoring:** Once the environment and service substrings are
-   identified within the hostname, the engine anchors them positionally.
-3. **Sequence Number Isolation:** With the context of where the environment and
-   service reside, the engine uses negative lookbehinds and non-greedy matching
-   to isolate the sequence number (or pod ID). This resolves mixed-pod numbering
-   issues (e.g., confusing pod `18` with pod `8`).
+A template is a sequence of tags. The server compiles it into a PostgreSQL
+regular expression that must match the whole hostname:
 
-## The `:any` Placeholder
+| Tag            | Matches                                                                   |
+| -------------- | ------------------------------------------------------------------------- |
+| `:env`, `:svc` | One of the configured match values, or any text when none of them is there |
+| `:seq`         | A whole number                                                            |
+| `:any`         | Anything, including nothing                                               |
 
-A key component of the new architecture is the `:any` placeholder in hostname
-templates.
+The templates are tried in display order, and the first one that matches wins.
+The number its `:seq` tag captured is the pod. A template without `:seq` puts
+its assets in the "Default" pod. An asset that no template matches is **out of
+topology**.
 
-In many naming conventions, organizations inject arbitrary strings (like
-geographic region codes, cluster IDs, or department names) into the hostname
-that are not strictly relevant for the server's primary classification.
+`:seq` always takes a whole number, so pod `18` is never mistaken for pod `8`.
+When `:any` comes right before it, `:seq` takes the last number in the hostname:
+`web2-prod-07` is pod `07`.
 
-The `:any` placeholder acts as an **"ignore-and-pivoting" segment**. When the
-engine encounters `:any` in a registered template, it explicitly ignores
-whatever text occupies that position, allowing it to pivot and accurately
-capture the crucial data points (`:env`, `:svc`, `:seq`) that follow or precede
-it, without requiring the administrator to write complex regular expressions to
-skip those segments.
+The compiled expressions are stored with the templates. The server compiles them
+again when environments or services change, and when it starts, so an upgrade
+that changes the compiler needs no manual step.
 
-## Logical OR (`|`) Delimiters
+## Match Values: Environment and Service
 
-To drastically reduce the administrative burden of maintaining templates, the
-database engine supports dynamic array parsing using PostgreSQL's native
-`unnest` function.
+Each environment and each service has a match value, such as `prod`. An asset
+belongs to the one whose match value appears in its hostname, in any position
+and in upper or lower case.
 
-This architecture enables the use of the logical OR operator (`|`) directly
-inside the `match_value` of a template
-definition. Instead of creating five separate template rules for five distinct
-microservices that share the same structural format, an administrator can create
-a single rule whose service definition contains
-`auth-api|payment-api|notification-api`.
+When several appear, the longest wins. A hostname with `api-gateway` therefore
+belongs to that service and not to `api`.
 
-During parsing, the engine "explodes" this pipe-delimited string into an array
-and evaluates the hostname against each candidate dynamically.
+A match value can hold alternatives separated by `|`. With `prd|prod`, both
+`web-prd-01` and `web-prod-01` are in the same environment.

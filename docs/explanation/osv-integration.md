@@ -35,7 +35,8 @@ Txlog queries the `assets.os` field (e.g., `"AlmaLinux 9.4"`, `"Red Hat Enterpri
    `Red Hat:enterprise_linux:9::baseos`)
 
 The Red Hat ecosystem in OSV uses CPE-based identifiers that include a repository channel suffix (`baseos`, `appstream`,
-or `crb`). Txlog derives the correct channel from the `repo` column in `transaction_items`.
+or `crb`). Txlog derives the correct channel from the `repo` column in `transaction_items`, and
+looks a package up in all three when the repository name does not say.
 
 CentOS and Oracle Linux do not have their own ecosystems in OSV and return `"Invalid ecosystem"` when queried directly.
 Since they are binary-compatible with RHEL, Txlog maps them to the Red Hat advisories (RHSA) as the closest match.
@@ -78,12 +79,12 @@ which include labels such as `"Important"`, `"Critical"`, `"Moderate"`, or `"Low
 ### 3. Text-Based Fallback
 
 When neither structured severity data nor CVSS vectors are available, Txlog looks for whole-word keywords in the
-`summary` and `details` fields (so "overflow" does not match "LOW"). Since RHEL-family advisories prepend summary strings with severity keywords, these are mapped to
-standard labels:
+`summary` and `details` fields (so "overflow" does not match "LOW"). Since RHEL-family advisories prepend summary
+strings with severity keywords, these are mapped to standard labels:
 
 - **"CRITICAL"** → `CRITICAL` (Synthetic CVSS Score: 9.5)
-- **"IMPORTANT"** → `HIGH` (Synthetic CVSS Score: 8.0)
-- **"MODERATE"** → `MEDIUM` (Synthetic CVSS Score: 5.5)
+- **"IMPORTANT"** or **"HIGH"** → `HIGH` (Synthetic CVSS Score: 8.0)
+- **"MODERATE"** or **"MEDIUM"** → `MEDIUM` (Synthetic CVSS Score: 5.5)
 - **"LOW"** → `LOW` (Synthetic CVSS Score: 3.0)
 
 If no keyword is matched, it defaults to `UNKNOWN` (0.0).

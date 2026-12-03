@@ -22,6 +22,7 @@ _Step-by-step guides to achieve specific goals._
   without a service account.
 - **[Discover LDAP Filters](how-to/discover-ldap-filters.md)**: How to find the right query filters for your directory.
 - **[Manage API Keys](how-to/manage-api-keys.md)**: Create and revoke keys for agents.
+- **[Secure a Deployment](how-to/secure-deployment.md)**: TLS, cookies and the reverse proxy in front of the server.
 
 #### Operations
 
@@ -29,6 +30,9 @@ _Step-by-step guides to achieve specific goals._
 - **[Manage OSV Vulnerabilities](how-to/manage-osv-vulnerabilities.md)**: Update, fetch, and rebuild OSV threat data.
 - **[Search and Filter Assets](how-to/search-and-filter-assets.md)**: How to use the dashboard search and status
   filters.
+- **[Configure Topology Templates](how-to/configure-topology-templates.md)**: Classify assets into environments,
+  services and pods by hostname.
+- **[Manage Inactive Servers](how-to/manage-inactive-servers.md)**: Remove assets that stopped reporting.
 - **[Run Database Migrations](how-to/run-migrations.md)**: Apply schema changes safely.
 - **[Deploy to Kubernetes](how-to/deploy-kubernetes.md)**: Production deployment manifest.
 
@@ -70,13 +74,15 @@ _Background knowledge and design decisions._
 
 #### Deep Dives
 
+- **[Topology Matching Engine](explanation/topology-matching-engine.md)**: How a hostname becomes an environment, a
+  service and a pod.
 - **[LDAP Authentication](explanation/ldap-authentication.md)**: How the login flow works, and when a service account
   is actually required.
-- **[Testing Strategy](explanation/testing-strategy.md)**: Overview of the test suite and coverage goals.
+- **[Testing Strategy](explanation/testing-strategy.md)**: How the test suite is organized, and why.
 
 ---
 
-## �️ Tools & Scripts
+## 🛠️ Tools & Scripts
 
 The `scripts/` directory contains useful scripts for administrators:
 

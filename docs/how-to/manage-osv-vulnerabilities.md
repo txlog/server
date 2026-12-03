@@ -36,8 +36,8 @@ to repopulate all CVSS scores from zero:
 ### What happens under the hood during a Reset?
 
 1. **Deletion**: `package_vulnerabilities` and `vulnerabilities` tables are wiped.
-2. **Transaction Reset**: Scoreboard counters (`vulns_fixed`, `critical_vulns_fixed`, `risk_score_mitigated`, etc.) are
-   zeroed out.
+2. **Transaction Reset**: Scoreboard counters (`vulns_fixed`, `vulns_introduced`, `critical_vulns_fixed`,
+   `risk_score_mitigated`) are zeroed out.
 3. **Fetching**: The underlying Go worker groups packages by their exact OS ecosystem (e.g., _AlmaLinux:9_, _Rocky
    Linux:9_, or _Red Hat:enterprise_linux:9::baseos_) and performs bulk REST API queries.
 4. **Scoring Fallback**: The server extracts CVSS scores intrinsically (e.g., translating "Important" to `8.0`).

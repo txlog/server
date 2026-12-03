@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/lib/pq"
 	"github.com/txlog/server/database"
@@ -34,12 +33,7 @@ func Reset(db *sql.DB) error {
 		SET lock_timeout = '2s';
 		TRUNCATE TABLE vulnerabilities CASCADE;
 		UPDATE transactions SET
-			vulns_fixed = 0, vulns_introduced = 0,
-			critical_vulns_fixed = 0, critical_vulns_introduced = 0,
-			high_vulns_fixed = 0, high_vulns_introduced = 0,
-			medium_vulns_fixed = 0, medium_vulns_introduced = 0,
-			low_vulns_fixed = 0, low_vulns_introduced = 0,
-			risk_score_mitigated = 0, is_security_patch = false;
+			vulns_fixed = 0, vulns_introduced = 0, critical_vulns_fixed = 0, risk_score_mitigated = 0;
 		SET lock_timeout = DEFAULT;
 	`)
 	return err
@@ -57,14 +51,11 @@ type ecoPkg struct {
 }
 
 type vulnRecord struct {
-	ID          string
-	Summary     string
-	Details     string
-	Severity    string
-	CVSSScore   float64
-	ModifiedAt  *time.Time
-	PublishedAt *time.Time
-	Upstream    []string
+	ID        string
+	Summary   string
+	Severity  string
+	CVSSScore float64
+	Upstream  []string
 }
 
 type pvRecord struct {
@@ -133,16 +124,9 @@ func update(db *sql.DB) {
 				rec := vulnRecord{
 					ID:        vuln.ID,
 					Summary:   vuln.Summary,
-					Details:   vuln.Details,
 					Severity:  severity,
 					CVSSScore: cvssScore,
 					Upstream:  vuln.Upstream,
-				}
-				if !vuln.ModifiedAt.IsZero() {
-					rec.ModifiedAt = &vuln.ModifiedAt
-				}
-				if !vuln.Published.IsZero() {
-					rec.PublishedAt = &vuln.Published
 				}
 				batch[vuln.ID] = rec
 
@@ -268,10 +252,8 @@ func upsertVulnerabilities(db *sql.DB, records map[string]vulnRecord, replace bo
 	if replace {
 		onConflict = `DO UPDATE SET
 				summary = EXCLUDED.summary,
-				details = EXCLUDED.details,
 				severity = EXCLUDED.severity,
 				cvss_score = EXCLUDED.cvss_score,
-				modified_at = EXCLUDED.modified_at,
 				upstream = EXCLUDED.upstream`
 	}
 
@@ -283,16 +265,15 @@ func upsertVulnerabilities(db *sql.DB, records map[string]vulnRecord, replace bo
 	for i := 0; i < len(all); i += upsertBatchSize {
 		batch := all[i:min(i+upsertBatchSize, len(all))]
 		values := make([]string, 0, len(batch))
-		args := make([]any, 0, len(batch)*8)
+		args := make([]any, 0, len(batch)*5)
 		for k, r := range batch {
-			n := k * 8
-			values = append(values, fmt.Sprintf("($%d, $%d, $%d, $%d, $%d, $%d, $%d, $%d::text[])",
-				n+1, n+2, n+3, n+4, n+5, n+6, n+7, n+8))
-			args = append(args, r.ID, r.Summary, r.Details, r.Severity, r.CVSSScore, r.ModifiedAt, r.PublishedAt, pq.Array(r.Upstream))
+			n := k * 5
+			values = append(values, fmt.Sprintf("($%d, $%d, $%d, $%d, $%d::text[])", n+1, n+2, n+3, n+4, n+5))
+			args = append(args, r.ID, r.Summary, r.Severity, r.CVSSScore, pq.Array(r.Upstream))
 		}
 
 		_, err := db.Exec(`
-			INSERT INTO vulnerabilities (id, summary, details, severity, cvss_score, modified_at, published_at, upstream)
+			INSERT INTO vulnerabilities (id, summary, severity, cvss_score, upstream)
 			VALUES `+strings.Join(values, ", ")+`
 			ON CONFLICT (id) `+onConflict, args...)
 		if err != nil {

@@ -99,15 +99,8 @@ transaction_summary AS (
         machine_id,
         COUNT(DISTINCT vulnerability_id) FILTER (WHERE removed AND NOT installed) AS total_fixed,
         COUNT(DISTINCT vulnerability_id) FILTER (WHERE removed AND NOT installed AND severity = 'CRITICAL') AS critical_fixed,
-        COUNT(DISTINCT vulnerability_id) FILTER (WHERE removed AND NOT installed AND severity = 'HIGH') AS high_fixed,
-        COUNT(DISTINCT vulnerability_id) FILTER (WHERE removed AND NOT installed AND severity = 'MEDIUM') AS medium_fixed,
-        COUNT(DISTINCT vulnerability_id) FILTER (WHERE removed AND NOT installed AND severity = 'LOW') AS low_fixed,
         COALESCE(SUM(cvss_score) FILTER (WHERE removed AND NOT installed), 0) AS fixed_cvss,
         COUNT(DISTINCT vulnerability_id) FILTER (WHERE installed AND NOT removed) AS total_introduced,
-        COUNT(DISTINCT vulnerability_id) FILTER (WHERE installed AND NOT removed AND severity = 'CRITICAL') AS critical_introduced,
-        COUNT(DISTINCT vulnerability_id) FILTER (WHERE installed AND NOT removed AND severity = 'HIGH') AS high_introduced,
-        COUNT(DISTINCT vulnerability_id) FILTER (WHERE installed AND NOT removed AND severity = 'MEDIUM') AS medium_introduced,
-        COUNT(DISTINCT vulnerability_id) FILTER (WHERE installed AND NOT removed AND severity = 'LOW') AS low_introduced,
         COALESCE(SUM(cvss_score) FILTER (WHERE installed AND NOT removed), 0) AS introduced_cvss
     FROM vuln_status
     GROUP BY transaction_id, machine_id
@@ -117,15 +110,7 @@ SET
     vulns_fixed = s.total_fixed,
     vulns_introduced = s.total_introduced,
     critical_vulns_fixed = s.critical_fixed,
-    critical_vulns_introduced = s.critical_introduced,
-    high_vulns_fixed = s.high_fixed,
-    high_vulns_introduced = s.high_introduced,
-    medium_vulns_fixed = s.medium_fixed,
-    medium_vulns_introduced = s.medium_introduced,
-    low_vulns_fixed = s.low_fixed,
-    low_vulns_introduced = s.low_introduced,
-    risk_score_mitigated = s.fixed_cvss - s.introduced_cvss,
-    is_security_patch = s.total_fixed > 0
+    risk_score_mitigated = s.fixed_cvss - s.introduced_cvss
 FROM transaction_summary s
 WHERE t.transaction_id = s.transaction_id
   AND t.machine_id = s.machine_id`

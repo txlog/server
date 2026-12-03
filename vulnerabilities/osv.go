@@ -48,8 +48,6 @@ type osvVuln struct {
 	ID               string              `json:"id"`
 	Summary          string              `json:"summary,omitempty"`
 	Details          string              `json:"details,omitempty"`
-	ModifiedAt       time.Time           `json:"modified,omitempty"`
-	Published        time.Time           `json:"published,omitempty"`
 	Upstream         []string            `json:"upstream,omitempty"` // e.g. the CVEs an ALSA/RLSA/RHSA advisory covers
 	Severity         []osvSeverity       `json:"severity,omitempty"`
 	DatabaseSpecific osvDatabaseSpecific `json:"database_specific,omitempty"`

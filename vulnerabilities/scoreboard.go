@@ -86,7 +86,7 @@ vuln_status AS (
         bool_or(ti.action IN ` + models.RemoveActions + `) AS removed
     FROM batch b
     JOIN transactions t ON t.transaction_id = b.transaction_id AND t.machine_id = b.machine_id
-    JOIN assets a ON a.machine_id = t.machine_id AND a.hostname = t.hostname
+    JOIN assets a ON ` + models.TransactionAsset + `
     JOIN transaction_items ti ON ti.transaction_id = t.transaction_id AND ti.machine_id = t.machine_id
     JOIN package_vulnerabilities pv ON ` + ItemAdvisory + `
     JOIN vulnerabilities v ON v.id = pv.vulnerability_id

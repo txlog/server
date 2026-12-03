@@ -169,7 +169,8 @@ func GetTransactionVulnerabilities(database *sql.DB) gin.HandlerFunc {
 			           ELSE 'introduced'
 			       END as type
 			FROM transaction_items ti
-			JOIN assets a ON ti.machine_id = a.machine_id
+			JOIN transactions t ON t.transaction_id = ti.transaction_id AND t.machine_id = ti.machine_id
+			JOIN assets a ON `+models.TransactionAsset+`
 			JOIN package_vulnerabilities pv ON `+vulnerabilities.ItemAdvisory+`
 			JOIN vulnerabilities v ON v.id = pv.vulnerability_id
 			WHERE ti.machine_id = $1

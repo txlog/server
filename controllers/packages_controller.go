@@ -93,7 +93,7 @@ func GetPackageByName(database *sql.DB) gin.HandlerFunc {
       JOIN
         public.transactions AS t ON ti.transaction_id = t.transaction_id AND ti.machine_id = t.machine_id
       JOIN
-        public.assets AS a ON t.machine_id = a.machine_id AND t.hostname = a.hostname
+        public.assets AS a ON ` + models.TransactionAsset + `
       LEFT JOIN
         public.package_vulnerabilities AS pv ON ` + vulnerabilities.ItemAdvisory + `
       WHERE

@@ -234,7 +234,7 @@ func getMostUpdatedPackages(ctx context.Context, database *sql.DB) ([]UpdatedPac
       ti.action = 'Upgrade'
       AND t.end_time >= NOW() - INTERVAL '30 days'
       AND EXISTS (
-          SELECT 1 FROM public.assets a WHERE a.hostname = t.hostname AND a.is_active = TRUE
+          SELECT 1 FROM public.assets a WHERE a.machine_id = t.machine_id AND a.is_active
       )
   GROUP BY
       ti.package

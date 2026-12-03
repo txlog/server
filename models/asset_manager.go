@@ -9,6 +9,10 @@ import (
 	"time"
 )
 
+// TransactionAsset joins the asset, aliased a, that recorded transaction t:
+// the machine under the hostname it had then.
+const TransactionAsset = `a.machine_id = t.machine_id AND a.hostname = t.hostname`
+
 // StaleAsset is the condition on assets that holds for an asset that has not
 // reported for 15 days.
 var StaleAsset = fmt.Sprintf("last_seen < NOW() - make_interval(days => %d)", StaleAfterDays)

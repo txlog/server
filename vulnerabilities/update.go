@@ -158,7 +158,7 @@ func installedPackages(db *sql.DB) ([]ecoPkg, error) {
 		SELECT DISTINCT ti.package, ti.version, COALESCE(ti.release, ''), ` + Ecosystem("a.os") + `, COALESCE(ti.repo, '')
 		FROM transaction_items ti
 		JOIN transactions t ON ti.transaction_id = t.transaction_id AND ti.machine_id = t.machine_id
-		JOIN assets a ON t.machine_id = a.machine_id AND t.hostname = a.hostname
+		JOIN assets a ON ` + models.TransactionAsset + `
 		WHERE ti.action IN ` + models.ChangeActions + `
 		  AND ti.package IS NOT NULL AND ti.version IS NOT NULL
 		  AND ` + Ecosystem("a.os") + ` IS NOT NULL`)

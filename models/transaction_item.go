@@ -15,8 +15,8 @@ type TransactionItem struct {
 // the machine or take one off it. Any other action (such as "Reason Change")
 // names a build without installing or removing it.
 const (
-	InstallActions = `('Install', 'Upgrade', 'Downgrade', 'Reinstall', 'installed', 'upgrade')`
-	RemoveActions  = `('Removed', 'Upgraded', 'Downgraded', 'Obsoleted', 'removed')`
+	InstallActions = `('Install', 'Upgrade', 'Downgrade', 'Reinstall')`
+	RemoveActions  = `('Removed', 'Upgraded', 'Downgraded', 'Obsoleted')`
 )
 
 // ChangeActions is every action in InstallActions or RemoveActions.

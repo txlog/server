@@ -7,7 +7,6 @@ import (
 	"github.com/txlog/server/models"
 
 	"github.com/gin-gonic/gin"
-	_ "github.com/lib/pq"
 )
 
 // GetAssetsUsingPackageVersion Get assets that are using a specific package version
@@ -16,10 +15,10 @@ import (
 //	@description	Get assets that are using a specific package version
 //	@tags			packages
 //	@produce		json
-//	@param			name	path		string	true	"Package name"
-//	@param			version	path		string	true	"Package version"
-//	@param			release	path		string	true	"Package release"
-//	@success		200		{object}	models.Package
+//	@param			name	path	string	true	"Package name"
+//	@param			version	path	string	true	"Package version"
+//	@param			release	path	string	true	"Package release"
+//	@success		200		{array}	models.AssetInfo
 //	@router			/v1/packages/{name}/{version}/{release}/assets [get]
 func GetAssetsUsingPackageVersion(database *sql.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -29,47 +28,32 @@ func GetAssetsUsingPackageVersion(database *sql.DB) gin.HandlerFunc {
 			return
 		}
 
+		// The latest event of this exact build on each machine tells whether it
+		// is installed there; installonly packages such as the kernel keep
+		// several builds at once. The CVE exposure query follows the same rule.
 		query := `
-WITH LatestPackageVersion AS (
-  SELECT
-    machine_id,
-    version,
-    release,
-    action,
-    ROW_NUMBER() OVER (
-      PARTITION BY machine_id
-      ORDER BY
-        version_sort_key(version) DESC,
-        version_sort_key(release) DESC,
-        transaction_id DESC
-    ) AS rn
-  FROM
-    public.transaction_items
-  WHERE
-    package = $1
-)
-SELECT
-  DISTINCT t.hostname,
-  lpv.machine_id
-FROM
-  LatestPackageVersion AS lpv
-  INNER JOIN public.transactions AS t ON lpv.machine_id = t.machine_id
-WHERE
-  lpv.rn = 1
-  AND lpv.version = $2
-  AND lpv.release = $3
-  AND lpv.action IN ('Install', 'Upgrade', 'Downgrade')
-ORDER BY
-  t.hostname ASC;`
+SELECT a.hostname, a.machine_id
+FROM public.assets AS a
+JOIN LATERAL (
+  SELECT ti.action IN ` + models.InstallActions + ` AS installed
+  FROM public.transaction_items AS ti
+  WHERE ti.machine_id = a.machine_id
+    AND ti.package = $1 AND ti.version = $2 AND ti.release = $3
+    AND ti.action IN ` + models.ChangeActions + `
+  ORDER BY ti.transaction_id DESC, installed DESC
+  LIMIT 1
+) AS last_event ON last_event.installed
+WHERE a.is_active
+ORDER BY a.hostname ASC;`
 
-		rows, err := database.Query(query, pkg.Name, pkg.Version, pkg.Release)
+		rows, err := database.QueryContext(c.Request.Context(), query, pkg.Name, pkg.Version, pkg.Release)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to query database"})
 			return
 		}
 		defer rows.Close()
 
-		var assets []models.AssetInfo
+		assets := []models.AssetInfo{}
 		for rows.Next() {
 			var asset models.AssetInfo
 			if err := rows.Scan(&asset.Hostname, &asset.MachineID); err != nil {
@@ -82,11 +66,6 @@ ORDER BY
 		if err := rows.Err(); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Error iterating rows"})
 			return
-		}
-
-		// Return empty array instead of 404 to allow UI to handle empty state
-		if assets == nil {
-			assets = []models.AssetInfo{}
 		}
 
 		c.JSON(http.StatusOK, assets)

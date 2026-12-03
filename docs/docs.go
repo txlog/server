@@ -350,7 +350,10 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/models.Package"
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/models.AssetInfo"
+                            }
                         }
                     }
                 }
@@ -813,6 +816,17 @@ const docTemplate = `{
                 "AnomalyDowngrade"
             ]
         },
+        "models.AssetInfo": {
+            "type": "object",
+            "properties": {
+                "hostname": {
+                    "type": "string"
+                },
+                "machine_id": {
+                    "type": "string"
+                }
+            }
+        },
         "models.Execution": {
             "type": "object",
             "properties": {
@@ -851,23 +865,6 @@ const docTemplate = `{
                 },
                 "transactions_sent": {
                     "type": "integer"
-                }
-            }
-        },
-        "models.Package": {
-            "type": "object",
-            "required": [
-                "name"
-            ],
-            "properties": {
-                "name": {
-                    "type": "string"
-                },
-                "release": {
-                    "type": "string"
-                },
-                "version": {
-                    "type": "string"
                 }
             }
         },

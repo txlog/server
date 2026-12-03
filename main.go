@@ -6,6 +6,7 @@ import (
 	"html/template"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 
@@ -47,13 +48,12 @@ var templateFS embed.FS
 // @in							header
 // @name						X-API-Key
 // @description				API key authentication for /v1 endpoints. Generate your API key in the admin panel at /admin
+
 // initLogger installs the process-wide slog handler, writing text to stdout at
 // the level named by LOG_LEVEL. An unset or unrecognised value means INFO.
 func initLogger() {
 	level := slog.LevelInfo
-	if err := level.UnmarshalText([]byte(os.Getenv("LOG_LEVEL"))); err != nil {
-		level = slog.LevelInfo
-	}
+	_ = level.UnmarshalText([]byte(os.Getenv("LOG_LEVEL"))) // leaves INFO on error
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: level})))
 }
 
@@ -64,10 +64,9 @@ func main() {
 		gin.SetMode(gin.ReleaseMode)
 	}
 
-	database.ConnectDatabase()
+	db := database.ConnectDatabase()
 
-	// Sync topology pattern regular expressions
-	tm := models.NewTopologyManager(database.Db)
+	tm := models.NewTopologyManager(db)
 	if count, err := tm.SyncCompiledPatterns(); err != nil {
 		slog.Error("Failed to sync compiled topology patterns at startup: " + err.Error())
 	} else if count > 0 {
@@ -76,35 +75,31 @@ func main() {
 		slog.Info("Topology: all patterns are up to date.")
 	}
 
-	scheduler.StartScheduler(database.Db)
+	scheduler.StartScheduler(db)
 
-	// Initialize OIDC service (optional)
-	var oidcService *auth.OIDCService
-	oidcService, err := auth.NewOIDCService(database.Db)
+	oidcService, err := auth.NewOIDCService(db)
 	if err != nil {
 		slog.Error("Failed to initialize OIDC service: " + err.Error())
 		os.Exit(1)
 	}
 
-	// Initialize LDAP service (optional)
-	var ldapService *auth.LDAPService
-	ldapService, err = auth.NewLDAPService(database.Db)
+	ldapService, err := auth.NewLDAPService(db)
 	if err != nil {
 		slog.Error("Failed to initialize LDAP service: " + err.Error())
 		os.Exit(1)
 	}
 
-	// Log authentication status
+	authEnabled := oidcService != nil || ldapService != nil
 	if oidcService != nil {
 		slog.Info("OIDC authentication enabled")
 	}
 	if ldapService != nil {
 		slog.Info("LDAP authentication enabled")
 	}
-	if oidcService == nil && ldapService == nil {
-		slog.Info("No authentication configured - API endpoints accessible without API key")
-	} else {
+	if authEnabled {
 		slog.Info("API key authentication required for /v1 endpoints")
+	} else {
+		slog.Info("No authentication configured - API endpoints accessible without API key")
 	}
 
 	r := gin.Default()
@@ -115,14 +110,15 @@ func main() {
 		c.SetSameSite(http.SameSiteLaxMode)
 		c.Next()
 	})
-	r.Use(EnvironmentVariablesMiddleware())
-	r.Use(middleware.AuthMiddleware(database.Db))
+	r.Use(templateContext(oidcService != nil, ldapService != nil))
+	if authEnabled {
+		r.Use(middleware.AuthMiddleware(db))
+	}
 
 	funcMap := util.TemplateFuncMap()
 
-	// Use on-disk assets only when they actually exist (dev tree with Air);
-	// otherwise fall back to the embedded copies. Keying this off GIN_MODE
-	// broke containers, which have no templates/ directory.
+	// A source tree serves templates and assets from disk, so Air reloads them;
+	// a container has no templates/ and uses the embedded copies.
 	if _, err := os.Stat("templates"); err != nil {
 		tmpl := template.Must(template.New("any").Funcs(funcMap).ParseFS(templateFS, "templates/*.html"))
 		r.SetHTMLTemplate(tmpl)
@@ -139,13 +135,11 @@ func main() {
 		r.Static("/css", "./static/css")
 	}
 
-	// Liveness and readiness probe. Kubernetes reads the status code; the body
-	// is informational. A reachable database is the only thing worth checking —
-	// the PGSQL_* variables cannot be wrong while the ping succeeds.
+	// Liveness and readiness probe: Kubernetes reads only the status code.
 	r.GET("/health", func(c *gin.Context) {
-		if err := database.Db.PingContext(c.Request.Context()); err != nil {
-			// The endpoint is unauthenticated, so the reason stays in the log
-			// rather than in the body: it names the database host and port.
+		if err := db.PingContext(c.Request.Context()); err != nil {
+			// The reason names the database host, so it stays out of this
+			// unauthenticated response.
 			slog.Error("Health check failed: " + err.Error())
 			c.JSON(http.StatusServiceUnavailable, gin.H{"status": "unhealthy"})
 			return
@@ -155,75 +149,61 @@ func main() {
 
 	r.NoRoute(controllers.Get404)
 
-	// Authentication routes (if OIDC or LDAP is configured)
-	if oidcService != nil || ldapService != nil {
+	if authEnabled {
 		r.GET("/login", controllers.GetLogin(oidcService, ldapService))
-		r.POST("/auth/logout", controllers.PostLogout(oidcService, ldapService))
+		r.POST("/auth/logout", controllers.PostLogout(db))
 	}
-
-	// OIDC-specific routes
 	if oidcService != nil {
 		r.POST("/auth/login", controllers.PostLogin(oidcService))
-		r.GET("/auth/callback", controllers.GetCallback(oidcService))
+		r.GET("/auth/callback", controllers.GetCallback(oidcService, db))
 	}
 
-	// LDAP-specific routes
 	if ldapService != nil {
-		r.POST("/auth/ldap/login", controllers.PostLDAPLogin(ldapService))
+		r.POST("/auth/ldap/login", controllers.PostLDAPLogin(ldapService, db))
 	}
 
-	// Main application routes
-	r.GET("/", controllers.GetRootIndex(database.Db))
-	r.GET("/assets", controllers.GetAssetsIndex(database.Db))
-	r.GET("/packages", controllers.GetPackagesIndex(database.Db))
-	r.GET("/topology", controllers.GetTopologyIndex(database.Db))
+	r.GET("/", controllers.GetRootIndex(db))
+	r.GET("/assets", controllers.GetAssetsIndex(db))
+	r.GET("/packages", controllers.GetPackagesIndex(db))
+	r.GET("/topology", controllers.GetTopologyIndex(db))
 
-	// Admin routes (requires admin middleware)
 	adminGroup := r.Group("/admin")
-	adminGroup.Use(middleware.AdminMiddleware())
-	{
-		adminGroup.GET("", controllers.GetAdminIndex(database.Db))
-		adminGroup.POST("/migrations/run", controllers.PostAdminRunMigrations(database.Db))
-		adminGroup.POST("/migrations/run_osv_update", controllers.PostAdminRunOSVUpdate(database.Db))
-		adminGroup.POST("/migrations/reset_osv", controllers.PostAdminResetOSV(database.Db))
-		adminGroup.POST("/cleanup/inactive-assets", controllers.PostAdminCleanupInactiveAssets(database.Db))
-		adminGroup.DELETE("/assets/:machine_id", controllers.DeleteMachineID(database.Db))
-
-		// Topology configuration routes
-		adminGroup.GET("/topology/preview", controllers.GetAdminTopologyPreview(database.Db))
-		adminGroup.GET("/topology/preview-env", controllers.GetAdminTopologyPreviewEnv(database.Db))
-		adminGroup.GET("/topology/preview-svc", controllers.GetAdminTopologyPreviewSvc(database.Db))
-		adminGroup.POST("/topology/patterns", controllers.PostAdminTopologyCreatePattern(database.Db))
-		adminGroup.POST("/topology/patterns/update", controllers.PostAdminTopologyUpdatePattern(database.Db))
-		adminGroup.POST("/topology/patterns/delete", controllers.PostAdminTopologyDeletePattern(database.Db))
-		adminGroup.POST("/topology/environments", controllers.PostAdminTopologyCreateEnvironment(database.Db))
-		adminGroup.POST("/topology/environments/update", controllers.PostAdminTopologyUpdateEnvironment(database.Db))
-		adminGroup.POST("/topology/environments/delete", controllers.PostAdminTopologyDeleteEnvironment(database.Db))
-		adminGroup.POST("/topology/services", controllers.PostAdminTopologyCreateService(database.Db))
-		adminGroup.POST("/topology/services/update", controllers.PostAdminTopologyUpdateService(database.Db))
-		adminGroup.POST("/topology/services/delete", controllers.PostAdminTopologyDeleteService(database.Db))
+	if authEnabled {
+		adminGroup.Use(middleware.AdminMiddleware())
 	}
+	{
+		adminGroup.GET("", controllers.GetAdminIndex(db))
+		adminGroup.POST("/migrations/run", controllers.PostAdminRunMigrations(db))
+		adminGroup.POST("/migrations/run_osv_update", controllers.PostAdminRunOSVUpdate(db))
+		adminGroup.POST("/migrations/reset_osv", controllers.PostAdminResetOSV(db))
+		adminGroup.POST("/cleanup/inactive-assets", controllers.PostAdminCleanupInactiveAssets(db))
+		adminGroup.DELETE("/assets/:machine_id", controllers.DeleteMachineID(db))
+		adminGroup.GET("/topology/preview", controllers.GetAdminTopologyPreview(db))
+		adminGroup.GET("/topology/preview-match", controllers.GetAdminTopologyPreviewMatch(db))
+		adminGroup.POST("/topology/patterns", controllers.PostAdminTopologyCreatePattern(db))
+		adminGroup.POST("/topology/patterns/update", controllers.PostAdminTopologyUpdatePattern(db))
+		adminGroup.POST("/topology/patterns/delete", controllers.PostAdminTopologyDeletePattern(db))
+		adminGroup.POST("/topology/environments", controllers.PostAdminTopologyCreateEnvironment(db))
+		adminGroup.POST("/topology/environments/delete", controllers.PostAdminTopologyDeleteEnvironment(db))
+		adminGroup.POST("/topology/services", controllers.PostAdminTopologyCreateService(db))
+		adminGroup.POST("/topology/services/update", controllers.PostAdminTopologyUpdateService(db))
+		adminGroup.POST("/topology/services/delete", controllers.PostAdminTopologyDeleteService(db))
 
-	// Admin routes that require OIDC or LDAP (user and API key management)
-	if oidcService != nil || ldapService != nil {
-		adminAuthGroup := r.Group("/admin")
-		adminAuthGroup.Use(middleware.AdminMiddleware())
-		{
-			adminAuthGroup.POST("/update", controllers.PostAdminUpdateUser(database.Db))
-			adminAuthGroup.POST("/delete", controllers.PostAdminDeleteUser(database.Db))
-			adminAuthGroup.POST("/apikeys/create", controllers.PostAdminCreateAPIKey(database.Db))
-			adminAuthGroup.POST("/apikeys/revoke", controllers.PostAdminRevokeAPIKey(database.Db))
-			adminAuthGroup.POST("/apikeys/delete", controllers.DeleteAdminAPIKey(database.Db))
+		if authEnabled {
+			adminGroup.POST("/update", controllers.PostAdminUpdateUser(db))
+			adminGroup.POST("/delete", controllers.PostAdminDeleteUser(db))
+			adminGroup.POST("/apikeys/create", controllers.PostAdminCreateAPIKey(db))
+			adminGroup.POST("/apikeys/revoke", controllers.PostAdminRevokeAPIKey(db))
+			adminGroup.POST("/apikeys/delete", controllers.DeleteAdminAPIKey(db))
 		}
 	}
-	r.GET("/assets/:machine_id", controllers.GetMachineID(database.Db))
-	r.GET("/executions/:execution_id", controllers.GetExecutionID(database.Db))
+	r.GET("/assets/:machine_id", controllers.GetMachineID(db))
+	r.GET("/executions/:execution_id", controllers.GetExecutionID(db))
 	r.GET("/license", controllers.GetLicensesIndex)
-	r.GET("/analytics/progression", controllers.GetPackagesByWeekIndex(database.Db))
-	r.GET("/api/packages-by-month", controllers.GetPackagesByMonth(database.Db))
-	r.GET("/packages/:name", controllers.GetPackageByName(database.Db))
+	r.GET("/analytics/progression", controllers.GetPackagesByWeekIndex(db))
+	r.GET("/api/packages-by-month", controllers.GetPackagesByMonth(db))
+	r.GET("/packages/:name", controllers.GetPackageByName(db))
 
-	// Analytics pages
 	r.GET("/analytics/anomalies", controllers.GetAnalyticsAnomalies)
 	r.GET("/analytics/security", controllers.GetAnalyticsSecurity)
 
@@ -235,40 +215,32 @@ func main() {
 	))
 
 	v1Group := r.Group("/v1")
-
-	// Only require API key when authentication is enabled (OIDC or LDAP)
-	if oidcService != nil || ldapService != nil {
-		v1Group.Use(middleware.APIKeyMiddleware(database.Db))
+	if authEnabled {
+		v1Group.Use(middleware.APIKeyMiddleware(db))
 	}
 	{
-		// txlog version
 		v1Group.GET("/version", v1API.GetVersions(version.SemVer))
 
-		// txlog build
-		v1Group.GET("/transactions/ids", v1API.GetTransactionIDs(database.Db))
-		v1Group.POST("/transactions", v1API.PostTransactions(database.Db))
-		v1Group.POST("/executions", v1API.PostExecutions(database.Db))
+		v1Group.GET("/transactions/ids", v1API.GetTransactionIDs(db))
+		v1Group.POST("/transactions", v1API.PostTransactions(db))
+		v1Group.POST("/executions", v1API.PostExecutions(db))
 
-		// Assets requiring restart
-		v1Group.GET("/assets/requiring-restart", v1API.GetAssetsRequiringRestart(database.Db))
+		v1Group.GET("/assets/requiring-restart", v1API.GetAssetsRequiringRestart(db))
 
-		// Package listing
-		v1Group.GET("/packages/:name/:version/:release/assets", v1API.GetAssetsUsingPackageVersion(database.Db))
+		v1Group.GET("/packages/:name/:version/:release/assets", v1API.GetAssetsUsingPackageVersion(db))
 
-		// Reports endpoints
-		v1Group.GET("/reports/monthly", v1API.GetMonthlyReport(database.Db))
-		v1Group.GET("/reports/anomalies", v1API.GetAnomalies(database.Db))
-		v1Group.GET("/reports/fixed-vulnerabilities", v1API.GetFixedVulnerabilities(database.Db))
+		v1Group.GET("/reports/monthly", v1API.GetMonthlyReport(db))
+		v1Group.GET("/reports/anomalies", v1API.GetAnomalies(db))
+		v1Group.GET("/reports/fixed-vulnerabilities", v1API.GetFixedVulnerabilities(db))
 
-		// Endpoints for agent pre-v1.6.0
-		v1Group.GET("/machines/ids", v1API.GetMachineIDs(database.Db))
-		v1Group.GET("/machines", v1API.GetMachines(database.Db))
-		v1Group.GET("/executions", v1API.GetExecutions(database.Db))
-		v1Group.GET("/transactions", v1API.GetTransactions(database.Db))
-		v1Group.GET("/items/ids", v1API.GetItemIDs(database.Db))
-		v1Group.GET("/items", v1API.GetItems(database.Db))
-		v1Group.GET("/vulnerabilities", v1API.GetTransactionVulnerabilities(database.Db))
-		v1Group.GET("/vulnerabilities/:cve/assets", v1API.GetCVEAssets(database.Db))
+		v1Group.GET("/machines/ids", v1API.GetMachineIDs(db))
+		v1Group.GET("/machines", v1API.GetMachines(db))
+		v1Group.GET("/executions", v1API.GetExecutions(db))
+		v1Group.GET("/transactions", v1API.GetTransactions(db))
+		v1Group.GET("/items/ids", v1API.GetItemIDs(db))
+		v1Group.GET("/items", v1API.GetItems(db))
+		v1Group.GET("/vulnerabilities", v1API.GetTransactionVulnerabilities(db))
+		v1Group.GET("/vulnerabilities/:cve/assets", v1API.GetCVEAssets(db))
 	}
 
 	if err := r.Run(); err != nil {
@@ -277,10 +249,16 @@ func main() {
 	}
 }
 
-func EnvironmentVariablesMiddleware() gin.HandlerFunc {
-	// Snapshot env vars once at middleware creation, not per-request
-	// This serves as a template for per-request maps
-	staticEnvVars := map[string]string{
+// templateContext gives every page the server settings shown on the admin
+// page, as "env", and which sign-in methods are on.
+func templateContext(oidcEnabled, ldapEnabled bool) gin.HandlerFunc {
+	mask := func(secret string) string {
+		if secret == "" {
+			return ""
+		}
+		return "********"
+	}
+	env := map[string]string{
 		"instance":                 os.Getenv("INSTANCE"),
 		"logLevel":                 os.Getenv("LOG_LEVEL"),
 		"ginMode":                  os.Getenv("GIN_MODE"),
@@ -289,7 +267,7 @@ func EnvironmentVariablesMiddleware() gin.HandlerFunc {
 		"pgsqlPort":                os.Getenv("PGSQL_PORT"),
 		"pgsqlUser":                os.Getenv("PGSQL_USER"),
 		"pgsqlDb":                  os.Getenv("PGSQL_DB"),
-		"pgsqlPassword":            util.MaskString(os.Getenv("PGSQL_PASSWORD")),
+		"pgsqlPassword":            mask(os.Getenv("PGSQL_PASSWORD")),
 		"pgsqlSslmode":             os.Getenv("PGSQL_SSLMODE"),
 		"cronRetentionDays":        os.Getenv("CRON_RETENTION_DAYS"),
 		"cronRetentionExpression":  os.Getenv("CRON_RETENTION_EXPRESSION"),
@@ -297,13 +275,13 @@ func EnvironmentVariablesMiddleware() gin.HandlerFunc {
 		"cronOsvExpression":        os.Getenv("CRON_OSV_EXPRESSION"),
 		"oidcIssuerUrl":            os.Getenv("OIDC_ISSUER_URL"),
 		"oidcClientId":             os.Getenv("OIDC_CLIENT_ID"),
-		"oidcClientSecret":         util.MaskString(os.Getenv("OIDC_CLIENT_SECRET")),
+		"oidcClientSecret":         mask(os.Getenv("OIDC_CLIENT_SECRET")),
 		"oidcRedirectUrl":          os.Getenv("OIDC_REDIRECT_URL"),
 		"ldapHost":                 os.Getenv("LDAP_HOST"),
 		"ldapPort":                 os.Getenv("LDAP_PORT"),
 		"ldapUseTls":               os.Getenv("LDAP_USE_TLS"),
 		"ldapBindDn":               os.Getenv("LDAP_BIND_DN"),
-		"ldapBindPassword":         util.MaskString(os.Getenv("LDAP_BIND_PASSWORD")),
+		"ldapBindPassword":         mask(os.Getenv("LDAP_BIND_PASSWORD")),
 		"ldapBaseDn":               os.Getenv("LDAP_BASE_DN"),
 		"ldapUserFilter":           os.Getenv("LDAP_USER_FILTER"),
 		"ldapAdminGroup":           os.Getenv("LDAP_ADMIN_GROUP"),
@@ -312,25 +290,11 @@ func EnvironmentVariablesMiddleware() gin.HandlerFunc {
 	}
 
 	return func(c *gin.Context) {
-		// Create a copy of the map for this request to avoid concurrent map writes
-		envVars := make(map[string]string, len(staticEnvVars)+1)
-		for k, v := range staticEnvVars {
-			envVars[k] = v
-		}
-
-		// latestVersion is dynamic (updated by scheduler), read per-request
-		envVars["latestVersion"] = os.Getenv("LATEST_VERSION")
-		c.Set("env", envVars)
-
-		// Add user to template context if available
-		if userInterface, exists := c.Get("user"); exists {
-			c.Set("user", userInterface)
-		}
-
-		// Add OIDC status to template context
-		c.Set("oidc_enabled", auth.IsConfigured())
-		c.Set("ldap_enabled", auth.IsLDAPConfigured())
-
+		requestEnv := maps.Clone(env)
+		requestEnv["latestVersion"] = version.Latest()
+		c.Set("env", requestEnv)
+		c.Set("oidc_enabled", oidcEnabled)
+		c.Set("ldap_enabled", ldapEnabled)
 		c.Next()
 	}
 }

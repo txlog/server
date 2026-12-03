@@ -34,3 +34,28 @@
   {{ if gt .Percentage 0.0 }}{{ template "icon-arrow-up-right" "w-4 h-4" }}{{ else if lt .Percentage 0.0 }}{{ template
   "icon-arrow-down-right" "w-4 h-4" }}{{ else }}{{ template "icon-minus" "w-4 h-4" }}{{ end }}
 </span>{{ end }}
+
+{{ define "pagination" }}<nav aria-label="Pagination">
+  <div class="relative w-full sm:w-auto cursor-text border-0 bg-kumo-control text-kumo-default ring-kumo-line h-9 rounded-lg text-base flex items-center px-0">
+    <a aria-label="First page" href="{{ pageURL .Context.Request.URL 1 }}"
+      class="group flex w-max shrink-0 items-center font-medium select-none shadow-xs h-9 gap-1.5 px-3 text-base bg-kumo-base !text-kumo-default not-disabled:hover:bg-kumo-tint ring-kumo-line relative h-full! rounded-l-lg ring-0 border border-kumo-line hover:z-1 {{ if eq .page 1 }}opacity-50 pointer-events-none bg-kumo-overlay{{ end }}">
+      {{ template "icon-caret-double-left" "w-4 h-4" }}
+    </a>
+    <a aria-label="Previous page" href="{{ pageURL .Context.Request.URL (add .page -1) }}"
+      class="group flex w-max shrink-0 items-center font-medium select-none shadow-xs h-9 gap-1.5 px-3 text-base bg-kumo-base !text-kumo-default not-disabled:hover:bg-kumo-tint ring-kumo-line relative h-full! rounded-none ring-0 border border-kumo-line border-l-0 hover:z-1 {{ if eq .page 1 }}opacity-50 pointer-events-none bg-kumo-overlay{{ end }}">
+      {{ template "icon-caret-left" "w-4 h-4" }}
+    </a>
+    <input aria-label="Page number" type="text"
+      value="{{ .page }}"
+      onkeydown="if(event.key==='Enter'){var u=new URL(location.href);u.searchParams.set('page',this.value);location.href=u}"
+      class="text-kumo-default ring-kumo-line outline-none h-9 min-w-0 grow items-center rounded-none bg-transparent px-3 relative ring-0 border border-kumo-line border-l-0 hover:z-1 text-center" style="width:50px" />
+    <a aria-label="Next page" href="{{ pageURL .Context.Request.URL (add .page 1) }}"
+      class="group flex w-max shrink-0 items-center font-medium select-none shadow-xs h-9 gap-1.5 px-3 text-base bg-kumo-base !text-kumo-default not-disabled:hover:bg-kumo-tint ring-kumo-line relative h-full! rounded-none ring-0 border border-kumo-line border-l-0 hover:z-1 {{ if eq .page .totalPages }}opacity-50 pointer-events-none bg-kumo-overlay{{ end }}">
+      {{ template "icon-caret-right" "w-4 h-4" }}
+    </a>
+    <a aria-label="Last page" href="{{ pageURL .Context.Request.URL .totalPages }}"
+      class="group flex w-max shrink-0 items-center font-medium select-none shadow-xs h-9 gap-1.5 px-3 text-base bg-kumo-base !text-kumo-default not-disabled:hover:bg-kumo-tint ring-kumo-line relative h-full! rounded-r-lg ring-0 border border-kumo-line border-l-0 hover:z-1 {{ if eq .page .totalPages }}opacity-50 pointer-events-none bg-kumo-overlay{{ end }}">
+      {{ template "icon-caret-double-right" "w-4 h-4" }}
+    </a>
+  </div>
+</nav>{{ end }}

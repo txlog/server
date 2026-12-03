@@ -10,23 +10,9 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	_ "github.com/lib/pq"
+	"github.com/txlog/server/internal/testdb"
 	"github.com/txlog/server/models"
 )
-
-func setupAPITestDB(t *testing.T) *sql.DB {
-	connStr := "host=localhost port=5432 user=postgres password=postgres dbname=txlog_test sslmode=disable"
-	db, err := sql.Open("postgres", connStr)
-	if err != nil {
-		t.Skip("Skipping test: PostgreSQL not available")
-	}
-
-	if err := db.Ping(); err != nil {
-		t.Skip("Skipping test: Cannot connect to PostgreSQL")
-	}
-
-	return db
-}
 
 func cleanupAPITestData(t *testing.T, db *sql.DB) {
 	_, err := db.Exec("DELETE FROM executions WHERE hostname LIKE 'api-test-%'")
@@ -40,7 +26,7 @@ func cleanupAPITestData(t *testing.T, db *sql.DB) {
 }
 
 func TestPostExecutions_CreatesAsset(t *testing.T) {
-	db := setupAPITestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 	defer cleanupAPITestData(t, db)
 
@@ -75,8 +61,7 @@ func TestPostExecutions_CreatesAsset(t *testing.T) {
 	}
 
 	// Verify asset was created
-	am := models.NewAssetManager(db)
-	asset, err := am.GetActiveAsset(hostname)
+	asset, err := testdb.ActiveAsset(db, hostname)
 	if err != nil {
 		t.Fatalf("Failed to get asset: %v", err)
 	}
@@ -95,7 +80,7 @@ func TestPostExecutions_CreatesAsset(t *testing.T) {
 }
 
 func TestPostExecutions_UpdatesAsset(t *testing.T) {
-	db := setupAPITestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 	defer cleanupAPITestData(t, db)
 
@@ -151,8 +136,7 @@ func TestPostExecutions_UpdatesAsset(t *testing.T) {
 	}
 
 	// Verify asset was updated
-	am := models.NewAssetManager(db)
-	asset, err := am.GetActiveAsset(hostname)
+	asset, err := testdb.ActiveAsset(db, hostname)
 	if err != nil {
 		t.Fatalf("Failed to get asset: %v", err)
 	}
@@ -165,7 +149,7 @@ func TestPostExecutions_UpdatesAsset(t *testing.T) {
 }
 
 func TestPostExecutions_ReplacesAsset(t *testing.T) {
-	db := setupAPITestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 	defer cleanupAPITestData(t, db)
 
@@ -221,8 +205,7 @@ func TestPostExecutions_ReplacesAsset(t *testing.T) {
 	}
 
 	// Verify new asset is active
-	am := models.NewAssetManager(db)
-	asset, err := am.GetActiveAsset(hostname)
+	asset, err := testdb.ActiveAsset(db, hostname)
 	if err != nil {
 		t.Fatalf("Failed to get active asset: %v", err)
 	}
@@ -232,7 +215,7 @@ func TestPostExecutions_ReplacesAsset(t *testing.T) {
 	}
 
 	// Verify old asset is inactive
-	oldAsset, err := am.GetAssetByMachineID(oldMachineID)
+	oldAsset, err := testdb.AssetByMachineID(db, oldMachineID)
 	if err != nil {
 		t.Fatalf("Failed to get old asset: %v", err)
 	}
@@ -247,7 +230,7 @@ func TestPostExecutions_ReplacesAsset(t *testing.T) {
 }
 
 func TestPostExecutions_InvalidJSON(t *testing.T) {
-	db := setupAPITestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 
 	gin.SetMode(gin.TestMode)
@@ -266,7 +249,7 @@ func TestPostExecutions_InvalidJSON(t *testing.T) {
 }
 
 func TestPostExecutions_WithNullTimestamp(t *testing.T) {
-	db := setupAPITestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 	defer cleanupAPITestData(t, db)
 
@@ -298,8 +281,7 @@ func TestPostExecutions_WithNullTimestamp(t *testing.T) {
 	}
 
 	// Verify asset was created with approximate timestamp
-	am := models.NewAssetManager(db)
-	asset, err := am.GetActiveAsset(hostname)
+	asset, err := testdb.ActiveAsset(db, hostname)
 	if err != nil {
 		t.Fatalf("Failed to get asset: %v", err)
 	}

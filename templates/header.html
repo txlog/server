@@ -87,7 +87,7 @@
             {{ template "icon-sun" "w-5 h-5 mode-dark-only" }}
           </button>
           {{ $latestVersion := .Context.Keys.env.latestVersion }}
-          {{ if and $latestVersion (ne $latestVersion "") (not (versionsEqual $latestVersion (version))) }}
+          {{ if and $latestVersion (not (versionsEqual $latestVersion (version))) }}
           <a href="https://github.com/txlog/server/releases/tag/{{ $latestVersion }}"
             class="hidden xl:inline-flex items-center gap-1.5 bg-kumo-brand/10 text-kumo-brand text-xs font-bold px-2.5 py-1 rounded-md hover:bg-kumo-brand/20 transition-colors">
             New version: {{ $latestVersion }}

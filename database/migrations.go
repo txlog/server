@@ -1,10 +1,11 @@
 package database
 
 import (
+	"context"
 	"database/sql"
+	"embed"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -12,140 +13,146 @@ import (
 	"github.com/golang-migrate/migrate/v4"
 	"github.com/golang-migrate/migrate/v4/database/postgres"
 	"github.com/golang-migrate/migrate/v4/source/iofs"
-	"github.com/txlog/server/models"
 )
 
-// GetAllAvailableMigrations returns all migration files from the embedded filesystem
-func GetAllAvailableMigrations() ([]models.Migration, error) {
-	var migrations []models.Migration
+//go:embed migrations/*
+var migrationsFS embed.FS
 
-	// Read migration files from embedded filesystem
-	entries, err := migrationsFS.ReadDir("migrations")
+// Migration is one embedded migration file.
+type Migration struct {
+	Version     int
+	Filename    string
+	Description string
+}
+
+// MigrationStatus splits the embedded migrations by whether the database has
+// applied them.
+type MigrationStatus struct {
+	CurrentVersion int
+	IsDirty        bool
+	Applied        []Migration
+	Pending        []Migration
+}
+
+// newMigrator works on one connection taken from db. Closing the migrator
+// returns that connection; a driver made WithInstance would close db itself.
+func newMigrator(db *sql.DB) (*migrate.Migrate, error) {
+	ctx := context.Background()
+	conn, err := db.Conn(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read migrations directory: %w", err)
+		return nil, fmt.Errorf("failed to get a database connection: %w", err)
 	}
-
-	migrationMap := make(map[int]models.Migration)
-
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
-		}
-
-		filename := entry.Name()
-		if !strings.HasSuffix(filename, ".up.sql") {
-			continue
-		}
-
-		// Parse migration version and description from filename
-		// Format: YYYYMMDD_description.up.sql
-		parts := strings.SplitN(filename, "_", 2)
-		if len(parts) < 2 {
-			continue
-		}
-
-		versionStr := parts[0]
-		version, err := strconv.Atoi(versionStr)
-		if err != nil {
-			continue
-		}
-
-		descPart := strings.TrimSuffix(parts[1], ".up.sql")
-		description := strings.ReplaceAll(descPart, "_", " ")
-		description = toTitle(description)
-
-		migrationMap[version] = models.Migration{
-			Version:     version,
-			Filename:    filename,
-			Description: description,
-			Applied:     false,
-		}
+	driver, err := postgres.WithConnection(ctx, conn, &postgres.Config{})
+	if err != nil {
+		conn.Close()
+		return nil, fmt.Errorf("failed to create database driver: %w", err)
 	}
-
-	// Convert map to sorted slice
-	for _, version := range slices.Sorted(maps.Keys(migrationMap)) {
-		migrations = append(migrations, migrationMap[version])
+	source, err := iofs.New(migrationsFS, "migrations")
+	if err != nil {
+		driver.Close()
+		return nil, fmt.Errorf("failed to create migration source: %w", err)
 	}
-
-	return migrations, nil
+	m, err := migrate.NewWithInstance("iofs", source, "postgres", driver)
+	if err != nil {
+		driver.Close()
+		return nil, fmt.Errorf("failed to create migration instance: %w", err)
+	}
+	return m, nil
 }
 
-// RunAllMigrations applies all pending migrations using the same mechanism as ConnectDatabase
-func RunAllMigrations() error {
-	return Migrate(Db)
-}
-
-// Migrate applies all pending migrations to the given database. RunAllMigrations
-// is the package-level Db variant; tests call this one with their own handle.
+// Migrate applies every pending migration. A database left dirty by an
+// interrupted migration is first forced back to its recorded version, so the
+// failed migration runs again.
 func Migrate(db *sql.DB) error {
-	// Create postgres driver instance
-	driver, err := postgres.WithInstance(db, &postgres.Config{})
+	m, err := newMigrator(db)
 	if err != nil {
-		return fmt.Errorf("failed to create database driver: %w", err)
-	}
-
-	// Create migration source from embedded filesystem
-	source, err := iofs.New(migrationsFS, "migrations")
-	if err != nil {
-		return fmt.Errorf("failed to create migration source: %w", err)
-	}
-
-	// Create migration instance
-	m, err := migrate.NewWithInstance("iofs", source, "postgres", driver)
-	if err != nil {
-		return fmt.Errorf("failed to create migration instance: %w", err)
-	}
-	defer m.Close()
-
-	// Apply all pending migrations
-	err = m.Up()
-	if err != nil && !errors.Is(err, migrate.ErrNoChange) {
-		return fmt.Errorf("failed to apply migrations: %w", err)
-	}
-
-	return nil
-}
-
-// ForceCleanIfDirty checks if the database is in a dirty state and forces it to clean
-func ForceCleanIfDirty() error {
-	driver, err := postgres.WithInstance(Db, &postgres.Config{})
-	if err != nil {
-		return fmt.Errorf("failed to create database driver: %w", err)
-	}
-
-	source, err := iofs.New(migrationsFS, "migrations")
-	if err != nil {
-		return fmt.Errorf("failed to create migration source: %w", err)
-	}
-
-	m, err := migrate.NewWithInstance("iofs", source, "postgres", driver)
-	if err != nil {
-		return fmt.Errorf("failed to create migration instance: %w", err)
+		return err
 	}
 	defer m.Close()
 
 	version, dirty, err := m.Version()
-	if err != nil && err != migrate.ErrNilVersion {
+	if err != nil && !errors.Is(err, migrate.ErrNilVersion) {
 		return fmt.Errorf("failed to get migration version: %w", err)
 	}
-
 	if dirty {
 		if err := m.Force(int(version)); err != nil {
 			return fmt.Errorf("failed to force migration version %d: %w", version, err)
 		}
 	}
 
+	if err := m.Up(); err != nil && !errors.Is(err, migrate.ErrNoChange) {
+		return fmt.Errorf("failed to apply migrations: %w", err)
+	}
 	return nil
 }
 
-// toTitle converts a string to title case (first letter of each word capitalized)
-// This is a simple replacement for the deprecated strings.Title function
+// Status reports the database's migration version and which embedded
+// migrations it has applied.
+func Status(db *sql.DB) (*MigrationStatus, error) {
+	m, err := newMigrator(db)
+	if err != nil {
+		return nil, err
+	}
+	defer m.Close()
+
+	status := &MigrationStatus{}
+	version, dirty, err := m.Version()
+	if err != nil && !errors.Is(err, migrate.ErrNilVersion) {
+		return nil, fmt.Errorf("failed to get migration version: %w", err)
+	}
+	status.CurrentVersion, status.IsDirty = int(version), dirty
+
+	all, err := availableMigrations()
+	if err != nil {
+		return nil, err
+	}
+	for _, mig := range all {
+		if mig.Version <= status.CurrentVersion {
+			status.Applied = append(status.Applied, mig)
+		} else {
+			status.Pending = append(status.Pending, mig)
+		}
+	}
+	return status, nil
+}
+
+// availableMigrations lists the embedded .up.sql files, named
+// <version>_<description>.up.sql, in version order.
+func availableMigrations() ([]Migration, error) {
+	entries, err := migrationsFS.ReadDir("migrations")
+	if err != nil {
+		return nil, fmt.Errorf("failed to read migrations directory: %w", err)
+	}
+
+	var migrations []Migration
+	for _, entry := range entries {
+		name := entry.Name()
+		rest, ok := strings.CutSuffix(name, ".up.sql")
+		if !ok {
+			continue
+		}
+		versionStr, desc, ok := strings.Cut(rest, "_")
+		if !ok {
+			continue
+		}
+		version, err := strconv.Atoi(versionStr)
+		if err != nil {
+			continue
+		}
+		migrations = append(migrations, Migration{
+			Version:     version,
+			Filename:    name,
+			Description: toTitle(strings.ReplaceAll(desc, "_", " ")),
+		})
+	}
+	slices.SortFunc(migrations, func(a, b Migration) int { return a.Version - b.Version })
+	return migrations, nil
+}
+
 func toTitle(s string) string {
 	words := strings.Fields(strings.ToLower(s))
 	for i, word := range words {
-		if len(word) > 0 {
-			words[i] = strings.ToUpper(word[:1]) + word[1:]
-		}
+		words[i] = strings.ToUpper(word[:1]) + word[1:]
 	}
 	return strings.Join(words, " ")
 }

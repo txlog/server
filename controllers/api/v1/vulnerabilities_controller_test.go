@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/lib/pq"
+	"github.com/txlog/server/internal/testdb"
 )
 
 const cveTestID = "CVE-1999-99999"
@@ -69,7 +70,7 @@ func cveTestAsset(t *testing.T, db *sql.DB, machine, os string, active bool, bas
 }
 
 func TestGetCVEAssets_InvalidIdentifier(t *testing.T) {
-	db := setupReportsTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 
 	if w := cveTestRequest(db, "not-a-cve"); w.Code != http.StatusBadRequest {
@@ -78,7 +79,7 @@ func TestGetCVEAssets_InvalidIdentifier(t *testing.T) {
 }
 
 func TestGetCVEAssets_UnknownCVE(t *testing.T) {
-	db := setupReportsTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 
 	if w := cveTestRequest(db, "CVE-1999-00001"); w.Code != http.StatusNotFound {
@@ -87,7 +88,7 @@ func TestGetCVEAssets_UnknownCVE(t *testing.T) {
 }
 
 func TestGetCVEAssets_Status(t *testing.T) {
-	db := setupReportsTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 	cveTestCleanup(t, db)
 	defer cveTestCleanup(t, db)

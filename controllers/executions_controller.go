@@ -2,65 +2,32 @@ package controllers
 
 import (
 	"database/sql"
+	"errors"
 	"net/http"
+	"strconv"
 
 	"github.com/gin-gonic/gin"
-	_ "github.com/lib/pq"
 	"github.com/txlog/server/models"
 )
 
 func GetExecutionID(database *sql.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		var execution models.Execution
-		if err := c.ShouldBindUri(&execution); err != nil {
-			c.JSON(400, gin.H{"msg": err.Error()})
-			return
-		}
-
-		row := database.QueryRow(`
-      SELECT id, machine_id, hostname, executed_at, success,
-        COALESCE(details, '') AS details,
-
-        COALESCE(transactions_processed, 0) AS transactions_processed,
-
-        COALESCE(transactions_sent, 0) AS transactions_sent,
-        agent_version, os
-      FROM executions
-      WHERE id = $1`,
-			execution.ExecutionID)
-
-		var executedAt sql.NullTime
-		var agentVersion sql.NullString
-		var os sql.NullString
-		execution = models.Execution{}
-		err := row.Scan(
-			&execution.ExecutionID,
-			&execution.MachineID,
-			&execution.Hostname,
-			&executedAt,
-			&execution.Success,
-			&execution.Details,
-			&execution.TransactionsProcessed,
-			&execution.TransactionsSent,
-			&agentVersion,
-			&os,
-		)
+		id, err := strconv.Atoi(c.Param("execution_id"))
 		if err != nil {
-			c.JSON(500, gin.H{"error": err.Error()})
+			Get404(c)
 			return
 		}
-		if executedAt.Valid {
-			execution.ExecutedAt = &executedAt.Time
+		execution, err := models.ScanExecution(database.QueryRowContext(c.Request.Context(),
+			`SELECT `+models.ExecutionColumns+` FROM executions WHERE id = $1`, id))
+		if errors.Is(err, sql.ErrNoRows) {
+			Get404(c)
+			return
 		}
-		if agentVersion.Valid {
-			execution.AgentVersion = agentVersion.String
+		if err != nil {
+			renderError(c, http.StatusInternalServerError, err)
+			return
 		}
-		if os.Valid {
-			execution.OS = os.String
-		}
-
-		c.HTML(http.StatusOK, "execution_id.html", gin.H{
-			"Context":   c,
+		render(c, "execution_id.html", gin.H{
 			"title":     "Execution",
 			"execution": execution,
 		})

@@ -11,15 +11,13 @@ updates, replacements, and deactivation logic.
 
 ### 1. Unit Tests (`models/asset_manager_test.go`)
 
-Tests the core `AssetManager` business logic:
+Tests `models.UpsertAsset`, which keeps one active asset per hostname and per `machine_id`:
 
 - **Asset Creation**: Creating new assets with initial state
 - **Asset Updates**: Updating existing assets' `last_seen` timestamp
 - **Asset Replacement**: Deactivating old assets when hostname reports with new `machine_id`
 - **Asset Reactivation**: Reactivating previously inactive assets
-- **Asset Queries**: Retrieving active assets by hostname or `machine_id`
-
-**Coverage**: 9 test cases covering all AssetManager methods
+- **Execution report**: a transaction does not overwrite the OS, agent version or restart state an execution reported
 
 **Run with**:
 
@@ -177,7 +175,7 @@ go test ./... -v
 go test ./models ./controllers ./controllers/api/v1 ./tests -cover
 
 # Run specific test
-go test ./models -v -run TestAssetManager_UpsertAsset_NewAsset
+go test ./models -v -run TestUpsertAsset_NewAsset
 
 # Run with short mode (skip integration tests)
 go test ./... -short
@@ -187,19 +185,8 @@ go test ./... -short
 
 ### 1. Database Test Setup
 
-```go
-func setupTestDB(t *testing.T) *sql.DB {
-    connStr := "host=localhost port=5432 user=postgres password=postgres dbname=txlog_test sslmode=disable"
-    db, err := sql.Open("postgres", connStr)
-    if err != nil {
-        t.Skip("Skipping test: PostgreSQL not available")
-    }
-    if err := db.Ping(); err != nil {
-        t.Skip("Skipping test: Cannot connect to PostgreSQL")
-    }
-    return db
-}
-```
+`testdb.Open(t)` (`internal/testdb`) connects to `txlog_test` and skips the
+test when PostgreSQL is unreachable.
 
 ### 2. Data Cleanup
 
@@ -212,7 +199,7 @@ func cleanupTestData(t *testing.T, db *sql.DB) {
 }
 
 func TestSomething(t *testing.T) {
-    db := setupTestDB(t)
+    db := testdb.Open(t)
     defer db.Close()
     defer cleanupTestData(t, db)
     // ... test code
@@ -223,15 +210,14 @@ func TestSomething(t *testing.T) {
 
 ```go
 func TestAssetOperation(t *testing.T) {
-    db := setupTestDB(t)
+    db := testdb.Open(t)
     defer db.Close()
     defer cleanupTestData(t, db)
 
-    am := models.NewAssetManager(db)
     tx, _ := db.Begin()
     defer tx.Rollback()
 
-    err := am.UpsertAsset(tx, "hostname", "machine_id", time.Now())
+    err := models.UpsertAsset(tx, "hostname", "machine_id", time.Now(), nil)
     if err != nil {
         t.Fatalf("Failed: %v", err)
     }

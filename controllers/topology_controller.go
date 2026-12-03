@@ -2,17 +2,12 @@ package controllers
 
 import (
 	"database/sql"
-	"log/slog"
 	"net/http"
 	"slices"
 
 	"github.com/gin-gonic/gin"
 	"github.com/txlog/server/models"
 )
-
-// ─────────────────────────────────────────────────────────────────────────────
-// View structs
-// ─────────────────────────────────────────────────────────────────────────────
 
 // TopologyView is the data passed to topology.html.
 type TopologyView struct {
@@ -32,13 +27,11 @@ type TopologyView struct {
 type PodView struct {
 	PodID        string // "01", "00001", or "Default"
 	Assets       []PodAsset
-	TotalAssets  int
 	NeedsRestart int
 }
 
 // PodAsset is a single asset row within a pod.
 type PodAsset struct {
-	AssetID         int
 	Hostname        string
 	MachineID       string
 	OS              string
@@ -46,28 +39,29 @@ type PodAsset struct {
 	NeedsRestarting bool
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Handler
-// ─────────────────────────────────────────────────────────────────────────────
-
 // GetTopologyIndex renders the /topology page.
 // Query params: env=<environment name/value>  svc=<service name/value>
 func GetTopologyIndex(db *sql.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		tm := models.NewTopologyManager(db)
 
-		// Check if any patterns are configured.
-		patterns, err := tm.ListPatterns()
-		if err != nil {
-			slog.Error("Failed to list topology patterns: " + err.Error())
+		var hasPatterns bool
+		if err := db.QueryRowContext(c.Request.Context(), `SELECT EXISTS (SELECT 1 FROM topology_patterns)`).Scan(&hasPatterns); err != nil {
+			renderError(c, http.StatusInternalServerError, err)
+			return
 		}
-		hasPatterns := len(patterns) > 0
 
-		// Load dropdowns.
-		envs, _ := tm.ListEnvironmentNames()
-		svcs, _ := tm.ListServiceNames()
+		envs, err := tm.ListEnvironmentNames()
+		if err != nil {
+			renderError(c, http.StatusInternalServerError, err)
+			return
+		}
+		svcs, err := tm.ListServiceNames()
+		if err != nil {
+			renderError(c, http.StatusInternalServerError, err)
+			return
+		}
 
-		// Resolve selected env/svc from query params.
 		envParam := c.Query("env")
 		svcParam := c.Query("svc")
 
@@ -110,84 +104,51 @@ func GetTopologyIndex(db *sql.DB) gin.HandlerFunc {
 			HasPatterns:  hasPatterns,
 		}
 
+		page := gin.H{}
 		if !hasPatterns {
-			c.HTML(http.StatusOK, "topology.html", gin.H{
-				"Context": c,
-				"title":   "Topology - Txlog Server",
-				"view":    view,
-			})
+			page["view"] = view
+			render(c, "topology.html", page)
 			return
 		}
-
-		// Check if we have both selections.
 		if selectedEnv == nil || selectedSvc == nil {
 			view.SelectionRequired = true
-			c.HTML(http.StatusOK, "topology.html", gin.H{
-				"Context": c,
-				"title":   "Topology - Txlog Server",
-				"view":    view,
-			})
+			page["view"] = view
+			render(c, "topology.html", page)
 			return
 		}
 
-		// Build WHERE conditions for env/svc filters.
-		envCondition := selectedEnv.MatchValue
-		svcCondition := selectedSvc.MatchValue
-
-		// Query assets and resolve topology for each.
-		// This query:
-		//  1. Joins assets with topology_patterns to find first match
-		//  2. Extracts env, svc, seq capture groups
-		//  3. Filters by env/svc if provided
-		//  4. Returns all active assets with their pod IDs
-		assetsQuery := buildTopologyAssetsQuery(envCondition, svcCondition)
-		rows, err := db.QueryContext(c.Request.Context(), assetsQuery)
+		rows, err := db.QueryContext(c.Request.Context(), `
+			SELECT a.hostname, a.machine_id, `+models.AssetPod+`, COALESCE(a.agent_version, ''), COALESCE(a.os, ''),
+			       COALESCE(a.needs_restarting, false)
+			FROM assets a `+models.AssetTopologyJoins+`
+			WHERE a.is_active AND env.match_value = $1 AND svc.match_value = $2
+			ORDER BY 3 NULLS LAST, a.hostname`, selectedEnv.MatchValue, selectedSvc.MatchValue)
 		if err != nil {
-			slog.Error("Failed to query topology assets: " + err.Error())
-			c.HTML(http.StatusInternalServerError, "500.html", gin.H{"error": err.Error()})
+			renderError(c, http.StatusInternalServerError, err)
 			return
 		}
 		defer rows.Close()
 
-		// Group assets by pod ID.
 		podMap := map[string]*PodView{}
 		var podOrder []string
 		var outOfTopology []PodAsset
 
 		for rows.Next() {
-			var assetID int
-			var hostname, machineID string
-			var envVal, svcVal, podID sql.NullString
-			var agentVersion, os sql.NullString
-			var needsRestarting sql.NullBool
-
-			if err := rows.Scan(
-				&assetID, &hostname, &machineID,
-				&envVal, &svcVal, &podID,
-				&agentVersion, &os,
-				&needsRestarting,
-			); err != nil {
-				slog.Error("Failed to scan topology row: " + err.Error())
-				continue
+			var asset PodAsset
+			var podID sql.NullString
+			if err := rows.Scan(&asset.Hostname, &asset.MachineID, &podID, &asset.AgentVersion, &asset.OS,
+				&asset.NeedsRestarting); err != nil {
+				renderError(c, http.StatusInternalServerError, err)
+				return
 			}
 
-			asset := PodAsset{
-				AssetID:         assetID,
-				Hostname:        hostname,
-				MachineID:       machineID,
-				OS:              os.String,
-				AgentVersion:    agentVersion.String,
-				NeedsRestarting: needsRestarting.Bool,
-			}
-
-			if !podID.Valid || podID.String == "" {
-				// No topology pattern matched — Out of Topology
+			if !podID.Valid {
 				outOfTopology = append(outOfTopology, asset)
 				continue
 			}
 
 			pid := podID.String
-			if selectedSvc != nil && !selectedSvc.HasPods {
+			if !selectedSvc.HasPods {
 				pid = "Default"
 			}
 
@@ -197,113 +158,31 @@ func GetTopologyIndex(db *sql.DB) gin.HandlerFunc {
 			}
 			pv := podMap[pid]
 			pv.Assets = append(pv.Assets, asset)
-			pv.TotalAssets++
 			if asset.NeedsRestarting {
 				pv.NeedsRestart++
 			}
 		}
+		if err := rows.Err(); err != nil {
+			renderError(c, http.StatusInternalServerError, err)
+			return
+		}
 
-		// Build ordered pods slice.
 		pods := make([]PodView, 0, len(podOrder))
-		totalAssets := 0
+		totalAssets := len(outOfTopology)
 		totalNeedsRestart := 0
 		for _, pid := range podOrder {
 			pv := *podMap[pid]
-			totalAssets += pv.TotalAssets
+			totalAssets += len(pv.Assets)
 			totalNeedsRestart += pv.NeedsRestart
 			pods = append(pods, pv)
 		}
-		totalAssets += len(outOfTopology)
 
 		view.Pods = pods
 		view.OutOfTopology = outOfTopology
 		view.TotalAssets = totalAssets
 		view.TotalNeedsRestart = totalNeedsRestart
 
-		c.HTML(http.StatusOK, "topology.html", gin.H{
-			"Context": c,
-			"title":   "Topology - Txlog Server",
-			"view":    view,
-		})
+		page["view"] = view
+		render(c, "topology.html", page)
 	}
-}
-
-// buildTopologyAssetsQuery returns the SQL to list active assets with their
-// topology classification. If envFilter or svcFilter are non-empty, the query
-// adds WHERE conditions to filter by the captured group values.
-//
-// The query tries each topology_pattern in display_order and uses the first match.
-// Unmatched assets (no pattern match) are included with NULL pod_id so they
-// appear in the "Out of Topology" group on the frontend.
-func buildTopologyAssetsQuery(envFilter, svcFilter string) string {
-	envCond := ""
-	svcCond := ""
-	if envFilter != "" {
-		envCond = " AND best_env.match_value = '" + sanitizePatternValue(envFilter) + "'"
-	}
-	if svcFilter != "" {
-		svcCond = " AND best_svc.match_value = '" + sanitizePatternValue(svcFilter) + "'"
-	}
-
-	return `
-		SELECT
-			a.asset_id,
-			a.hostname,
-			a.machine_id,
-			resolved.env_val,
-			resolved.svc_val,
-			resolved.pod_id,
-			a.agent_version,
-			a.os,
-			a.needs_restarting
-		FROM assets a
-		LEFT JOIN LATERAL (
-			SELECT compiled_pattern,
-				   (regexp_match(a.hostname, compiled_pattern))[env_group_index] as raw_env,
-				   (regexp_match(a.hostname, compiled_pattern))[svc_group_index] as raw_svc,
-				   (regexp_match(a.hostname, compiled_pattern))[seq_group_index] as raw_pod
-			FROM topology_patterns
-			WHERE a.hostname ~ compiled_pattern
-			ORDER BY display_order, id
-			LIMIT 1
-		) tp ON true
-		LEFT JOIN LATERAL (
-			SELECT en.match_value
-			FROM environment_names en, unnest(string_to_array(en.match_value, '|')) AS part
-			WHERE a.hostname ILIKE '%' || part || '%'
-			ORDER BY length(part) DESC
-			LIMIT 1
-		) best_env ON true
-		LEFT JOIN LATERAL (
-			SELECT sn.match_value
-			FROM service_names sn, unnest(string_to_array(sn.match_value, '|')) AS part
-			WHERE a.hostname ILIKE '%' || part || '%'
-			ORDER BY length(part) DESC
-			LIMIT 1
-		) best_svc ON true
-		CROSS JOIN LATERAL (
-			SELECT 
-				COALESCE(best_env.match_value, tp.raw_env) AS env_val,
-				COALESCE(best_svc.match_value, tp.raw_svc) AS svc_val,
-				COALESCE(NULLIF(tp.raw_pod, ''), 'Default') AS pod_id
-		) resolved
-		WHERE a.is_active = TRUE` + envCond + svcCond + `
-		ORDER BY resolved.pod_id NULLS LAST, a.hostname
-	`
-}
-
-// sanitizePatternValue escapes single quotes to prevent SQL injection
-// in the literal filter values used by buildTopologyAssetsQuery.
-// Since these values come from the environment_names/service_names tables
-// (not from user input directly), this is an extra safety measure.
-func sanitizePatternValue(v string) string {
-	result := ""
-	for _, r := range v {
-		if r == '\'' {
-			result += "''"
-		} else {
-			result += string(r)
-		}
-	}
-	return result
 }

@@ -111,7 +111,7 @@ Tests expect PostgreSQL to be accessible with these credentials:
 - **Password**: postgres
 - **Database**: txlog_test
 
-To use different credentials, modify the `connStr` in each test file's `setupTestDB()` function.
+To use different credentials, change `ConnString` in `internal/testdb/testdb.go`.
 
 ## Test Data Cleanup
 

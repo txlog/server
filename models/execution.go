@@ -3,7 +3,7 @@ package models
 import "time"
 
 type Execution struct {
-	ExecutionID           string     `json:"execution_id,omitempty" uri:"execution_id" binding:"required"`
+	ExecutionID           string     `json:"execution_id,omitempty"`
 	MachineID             string     `json:"machine_id"`
 	Hostname              string     `json:"hostname"`
 	ExecutedAt            *time.Time `json:"executed_at"`
@@ -15,4 +15,17 @@ type Execution struct {
 	OS                    string     `json:"os,omitempty"`
 	NeedsRestarting       *bool      `json:"needs_restarting,omitempty"`
 	RestartingReason      *string    `json:"restarting_reason,omitempty"`
+}
+
+// ExecutionColumns selects, in ScanExecution's order, an executions row.
+const ExecutionColumns = `id, machine_id, hostname, executed_at, success, COALESCE(details, ''),
+	COALESCE(transactions_processed, 0), COALESCE(transactions_sent, 0),
+	COALESCE(agent_version, ''), COALESCE(os, '')`
+
+// ScanExecution reads a row selected with ExecutionColumns.
+func ScanExecution(row interface{ Scan(...any) error }) (Execution, error) {
+	var e Execution
+	err := row.Scan(&e.ExecutionID, &e.MachineID, &e.Hostname, &e.ExecutedAt, &e.Success, &e.Details,
+		&e.TransactionsProcessed, &e.TransactionsSent, &e.AgentVersion, &e.OS)
+	return e, err
 }

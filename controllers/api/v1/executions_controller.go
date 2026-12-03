@@ -5,11 +5,9 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
-	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
-	_ "github.com/lib/pq"
 	"github.com/txlog/server/models"
 )
 
@@ -43,35 +41,27 @@ func PostExecutions(database *sql.DB) gin.HandlerFunc {
 			return
 		}
 
-		// executions.executed_at is NOT NULL, so an agent that omits the field
-		// means "now"; leaving it invalid made the insert fail and the
-		// execution be dropped with a 500.
-		executedAt := sql.NullTime{Time: time.Now(), Valid: true}
+		// An agent that omits executed_at means "now".
+		executedAt := time.Now()
 		if body.ExecutedAt != nil {
-			executedAt.Time = *body.ExecutedAt
+			executedAt = *body.ExecutedAt
 		}
 
-		// Convert *bool to sql.NullBool
-		var needsRestarting sql.NullBool
+		report := models.AssetReport{OS: body.OS, AgentVersion: body.AgentVersion}
 		if body.NeedsRestarting != nil {
-			needsRestarting.Bool = *body.NeedsRestarting
-			needsRestarting.Valid = true
+			report.NeedsRestarting = sql.NullBool{Bool: *body.NeedsRestarting, Valid: true}
 		}
-
-		// Convert *string to sql.NullString
-		var restartingReason sql.NullString
 		if body.RestartingReason != nil {
-			restartingReason.String = *body.RestartingReason
-			restartingReason.Valid = true
+			report.RestartingReason = sql.NullString{String: *body.RestartingReason, Valid: true}
 		}
 
-		// Start database transaction
 		tx, err := database.BeginTx(c.Request.Context(), nil)
 		if err != nil {
 			slog.Error("Error beginning transaction:" + err.Error())
 			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "Database error"})
 			return
 		}
+		defer func() { _ = tx.Rollback() }() // a no-op after Commit
 
 		_, err = tx.Exec(`
       INSERT INTO executions (
@@ -90,34 +80,24 @@ func PostExecutions(database *sql.DB) gin.HandlerFunc {
 			body.TransactionsSent,
 			body.AgentVersion,
 			body.OS,
-			needsRestarting,
-			restartingReason,
+			report.NeedsRestarting,
+			report.RestartingReason,
 		)
 
 		if err != nil {
-			tx.Rollback()
 			slog.Error("Error inserting execution:" + err.Error())
 			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "Database error"})
 			return
 		}
 
-		assetManager := models.NewAssetManager(database)
-		timestamp := body.ExecutedAt
-		if timestamp == nil {
-			now := executedAt.Time
-			timestamp = &now
-		}
-		err = assetManager.UpsertAsset(tx, body.Hostname, body.MachineID, *timestamp, needsRestarting, restartingReason, body.OS, body.AgentVersion)
+		err = models.UpsertAsset(tx, body.Hostname, body.MachineID, executedAt, &report)
 		if err != nil {
-			tx.Rollback()
 			slog.Error("Error upserting asset:" + err.Error())
 			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "Failed to update asset registry"})
 			return
 		}
 
-		// Commit the database transaction
 		if err = tx.Commit(); err != nil {
-			tx.Rollback()
 			slog.Error("Error committing execution:" + err.Error())
 			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "Database error"})
 			return
@@ -154,51 +134,14 @@ func GetExecutions(database *sql.DB) gin.HandlerFunc {
 			return
 		}
 
-		limit := 100
-		if l, err := strconv.Atoi(c.Query("limit")); err == nil && l > 0 {
-			limit = l
-			if limit > 500 {
-				limit = 500
-			}
-		}
+		limit, offset := limitOffset(c)
 
-		offset := 0
-		if o, err := strconv.Atoi(c.Query("offset")); err == nil && o > 0 {
-			offset = o
-		}
-
-		var rows *sql.Rows
-		var err error
-		if success != "" {
-			rows, err = database.QueryContext(c.Request.Context(),
-				`SELECT
-          id, machine_id, hostname, executed_at, success,
-          COALESCE(details, '') AS details,
-
-          COALESCE(transactions_processed, 0) AS transactions_processed,
-
-          COALESCE(transactions_sent, 0) AS transactions_sent,
-          agent_version, os
-        FROM executions WHERE machine_id = $1 AND success = $2
-        ORDER BY executed_at DESC LIMIT $3 OFFSET $4;`,
-				machineID, success, limit, offset,
-			)
-		} else {
-			rows, err = database.QueryContext(c.Request.Context(),
-				`SELECT
-          id, machine_id, hostname, executed_at, success,
-          COALESCE(details, '') AS details,
-
-          COALESCE(transactions_processed, 0) AS transactions_processed,
-
-          COALESCE(transactions_sent, 0) AS transactions_sent,
-          agent_version, os
-        FROM executions WHERE machine_id = $1
-        ORDER BY executed_at DESC LIMIT $2 OFFSET $3;`,
-				machineID, limit, offset,
-			)
-		}
-
+		rows, err := database.QueryContext(c.Request.Context(), `
+			SELECT `+models.ExecutionColumns+`
+			FROM executions
+			WHERE machine_id = $1 AND ($2 = '' OR success = ($2 = 'true'))
+			ORDER BY executed_at DESC LIMIT $3 OFFSET $4`,
+			machineID, success, limit, offset)
 		if err != nil {
 			slog.Error("Error querying executions:" + err.Error())
 			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "Internal server error"})
@@ -208,33 +151,18 @@ func GetExecutions(database *sql.DB) gin.HandlerFunc {
 
 		executions := []models.Execution{}
 		for rows.Next() {
-			var execution models.Execution
-			var executedAt sql.NullTime
-			var agentVersion sql.NullString
-			var os sql.NullString
-			err := rows.Scan(
-				&execution.ExecutionID,
-				&execution.MachineID,
-				&execution.Hostname,
-				&executedAt,
-				&execution.Success,
-				&execution.Details,
-				&execution.TransactionsProcessed,
-				&execution.TransactionsSent,
-				&agentVersion,
-				&os,
-			)
-			execution.AgentVersion = agentVersion.String
-			execution.OS = os.String
+			execution, err := models.ScanExecution(rows)
 			if err != nil {
 				slog.Error("Error iterating executions:" + err.Error())
 				c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "Internal server error"})
 				return
 			}
-			if executedAt.Valid {
-				execution.ExecutedAt = &executedAt.Time
-			}
 			executions = append(executions, execution)
+		}
+		if err := rows.Err(); err != nil {
+			slog.Error("Error iterating executions:" + err.Error())
+			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "Internal server error"})
+			return
 		}
 
 		c.JSON(http.StatusOK, executions)

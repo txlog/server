@@ -3,7 +3,6 @@ package controllers
 import (
 	"database/sql"
 	"errors"
-	"log/slog"
 	"net/http"
 	"strconv"
 
@@ -11,89 +10,42 @@ import (
 	"github.com/txlog/server/models"
 )
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Topology Patterns
-// ─────────────────────────────────────────────────────────────────────────────
-
-// PostAdminTopologyCreatePattern creates a new topology hostname template.
-// Expects form fields: template (string), display_order (int).
+// PostAdminTopologyCreatePattern creates a hostname template from the form
+// fields template and display_order.
 func PostAdminTopologyCreatePattern(db *sql.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		template := c.PostForm("template")
-		orderStr := c.DefaultPostForm("display_order", "0")
-		order, _ := strconv.Atoi(orderStr)
-
 		if template == "" {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "template is required"})
 			return
 		}
-
-		tm := models.NewTopologyManager(db)
-		p, err := tm.CreatePattern(template, order)
-		if err != nil {
-			slog.Error("Failed to create topology pattern: " + err.Error())
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-			return
-		}
-
-		slog.Info("Topology pattern created: " + p.Template)
-		c.Redirect(http.StatusSeeOther, "/admin?topology_saved=1")
+		order, _ := strconv.Atoi(c.PostForm("display_order"))
+		err := models.NewTopologyManager(db).CreatePattern(template, order)
+		adminDone(c, err, http.StatusBadRequest, "topology_saved")
 	}
 }
 
-// PostAdminTopologyUpdatePattern updates an existing topology hostname template.
-// Expects form fields: id (int), template (string), display_order (int).
+// PostAdminTopologyUpdatePattern updates the template with the form field id.
 func PostAdminTopologyUpdatePattern(db *sql.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		idStr := c.PostForm("id")
-		id, err := strconv.Atoi(idStr)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid id"})
-			return
+		if id, ok := formID(c, "id"); ok {
+			order, _ := strconv.Atoi(c.PostForm("display_order"))
+			err := models.NewTopologyManager(db).UpdatePattern(id, c.PostForm("template"), order)
+			adminDone(c, err, http.StatusBadRequest, "topology_saved")
 		}
-
-		template := c.PostForm("template")
-		orderStr := c.DefaultPostForm("display_order", "0")
-		order, _ := strconv.Atoi(orderStr)
-
-		tm := models.NewTopologyManager(db)
-		if err := tm.UpdatePattern(id, template, order); err != nil {
-			slog.Error("Failed to update topology pattern: " + err.Error())
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-			return
-		}
-
-		slog.Info("Topology pattern updated: id=" + idStr)
-		c.Redirect(http.StatusSeeOther, "/admin?topology_saved=1")
 	}
 }
 
-// PostAdminTopologyDeletePattern deletes a topology hostname template.
-// Expects form field: id (int).
 func PostAdminTopologyDeletePattern(db *sql.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		idStr := c.PostForm("id")
-		id, err := strconv.Atoi(idStr)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid id"})
-			return
+		if id, ok := formID(c, "id"); ok {
+			adminDone(c, models.NewTopologyManager(db).DeletePattern(id), http.StatusInternalServerError, "topology_deleted")
 		}
-
-		tm := models.NewTopologyManager(db)
-		if err := tm.DeletePattern(id); err != nil {
-			slog.Error("Failed to delete topology pattern: " + err.Error())
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-			return
-		}
-
-		slog.Info("Topology pattern deleted: id=" + idStr)
-		c.Redirect(http.StatusSeeOther, "/admin?topology_deleted=1")
 	}
 }
 
-// GetAdminTopologyPreview returns hostnames that match a given template.
-// Used by the admin UI for live pattern preview via AJAX.
-// Expects query param: template (string).
+// GetAdminTopologyPreview compiles ?template and lists the hostnames it
+// matches, for the live preview in the admin panel.
 func GetAdminTopologyPreview(db *sql.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		template := c.Query("template")
@@ -110,178 +62,89 @@ func GetAdminTopologyPreview(db *sql.DB) gin.HandlerFunc {
 		}
 		hostnames, err := tm.PreviewPattern(res.CompiledPattern)
 		if err != nil {
-			slog.Error("Failed to preview topology pattern: " + err.Error())
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
-
-		c.JSON(http.StatusOK, gin.H{
-			"compiled":  res.CompiledPattern,
-			"hostnames": hostnames,
-			"count":     len(hostnames),
-		})
+		c.JSON(http.StatusOK, gin.H{"compiled": res.CompiledPattern, "hostnames": hostnames, "count": len(hostnames)})
 	}
 }
 
-// GetAdminTopologyPreviewEnv returns hostnames that match an environment match_value.
-func GetAdminTopologyPreviewEnv(db *sql.DB) gin.HandlerFunc {
+// GetAdminTopologyPreviewMatch lists the hostnames ?match_value would select,
+// for the live preview of an environment or service.
+func GetAdminTopologyPreviewMatch(db *sql.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		matchValue := c.Query("match_value")
 		if matchValue == "" {
 			c.JSON(http.StatusOK, gin.H{"hostnames": []string{}, "count": 0})
 			return
 		}
-
-		tm := models.NewTopologyManager(db)
-		hostnames, err := tm.PreviewEnvironment(matchValue)
+		hostnames, err := models.NewTopologyManager(db).PreviewMatchValue(matchValue)
 		if err != nil {
-			slog.Error("Failed to preview environment match: " + err.Error())
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
-
-		c.JSON(http.StatusOK, gin.H{
-			"hostnames": hostnames,
-			"count":     len(hostnames),
-		})
+		c.JSON(http.StatusOK, gin.H{"hostnames": hostnames, "count": len(hostnames)})
 	}
 }
 
-// GetAdminTopologyPreviewSvc returns hostnames that match a service match_value.
-func GetAdminTopologyPreviewSvc(db *sql.DB) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		matchValue := c.Query("match_value")
-		if matchValue == "" {
-			c.JSON(http.StatusOK, gin.H{"hostnames": []string{}, "count": 0})
-			return
-		}
-
-		tm := models.NewTopologyManager(db)
-		hostnames, err := tm.PreviewService(matchValue)
-		if err != nil {
-			slog.Error("Failed to preview service match: " + err.Error())
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-			return
-		}
-
-		c.JSON(http.StatusOK, gin.H{
-			"hostnames": hostnames,
-			"count":     len(hostnames),
-		})
-	}
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Environment Names
-// ─────────────────────────────────────────────────────────────────────────────
-
-// PostAdminTopologyCreateEnvironment creates a new environment name mapping.
-// Expects form fields: match_value (string), name (string), display_order (int).
 func PostAdminTopologyCreateEnvironment(db *sql.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		matchValue := c.PostForm("match_value")
-		name := c.PostForm("name")
-
+		matchValue, name := c.PostForm("match_value"), c.PostForm("name")
 		if matchValue == "" || name == "" {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "match_value and name are required"})
 			return
 		}
-
-		tm := models.NewTopologyManager(db)
-		e, err := tm.CreateEnvironmentName(matchValue, name)
-		if err != nil {
-			slog.Error("Failed to create environment name: " + err.Error())
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-			return
-		}
-
-		slog.Info("Environment name created: " + e.MatchValue + " -> " + e.Name)
-		c.Redirect(http.StatusSeeOther, "/admin?topology_saved=1")
+		_, err := models.NewTopologyManager(db).CreateEnvironmentName(matchValue, name)
+		adminDone(c, err, http.StatusBadRequest, "topology_saved")
 	}
 }
 
-// PostAdminTopologyUpdateEnvironment updates an existing environment name mapping.
-// Expects form fields: id (int), match_value (string), name (string), display_order (int).
-func PostAdminTopologyUpdateEnvironment(db *sql.DB) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		idStr := c.PostForm("id")
-		id, err := strconv.Atoi(idStr)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid id"})
-			return
-		}
-
-		matchValue := c.PostForm("match_value")
-		name := c.PostForm("name")
-
-		tm := models.NewTopologyManager(db)
-		if err := tm.UpdateEnvironmentName(id, matchValue, name); err != nil {
-			slog.Error("Failed to update environment name: " + err.Error())
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-			return
-		}
-
-		slog.Info("Environment name updated: id=" + idStr)
-		c.Redirect(http.StatusSeeOther, "/admin?topology_saved=1")
-	}
-}
-
-// PostAdminTopologyDeleteEnvironment deletes an environment name mapping.
-// Expects form field: id (int).
 func PostAdminTopologyDeleteEnvironment(db *sql.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		idStr := c.PostForm("id")
-		id, err := strconv.Atoi(idStr)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid id"})
-			return
+		if id, ok := formID(c, "id"); ok {
+			adminDone(c, models.NewTopologyManager(db).DeleteEnvironmentName(id), http.StatusInternalServerError, "topology_deleted")
 		}
-
-		tm := models.NewTopologyManager(db)
-		if err := tm.DeleteEnvironmentName(id); err != nil {
-			slog.Error("Failed to delete environment name: " + err.Error())
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-			return
-		}
-
-		slog.Info("Environment name deleted: id=" + idStr)
-		c.Redirect(http.StatusSeeOther, "/admin?topology_deleted=1")
 	}
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Service Names
-// ─────────────────────────────────────────────────────────────────────────────
-
-// PostAdminTopologyCreateService creates a new service name mapping.
-// Expects form fields: match_value (string), name (string), display_order (int).
 func PostAdminTopologyCreateService(db *sql.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		matchValue := c.PostForm("match_value")
-		name := c.PostForm("name")
-		hasPods := c.PostForm("has_pods") == "on"
-
+		matchValue, name := c.PostForm("match_value"), c.PostForm("name")
 		if matchValue == "" || name == "" {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "match_value and name are required"})
 			return
 		}
-
 		envIDs, err := parseEnvironmentIDs(c)
 		if err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
+		_, err = models.NewTopologyManager(db).CreateServiceName(matchValue, name, c.PostForm("has_pods") == "on", envIDs)
+		adminDone(c, err, http.StatusBadRequest, "topology_saved")
+	}
+}
 
-		tm := models.NewTopologyManager(db)
-		s, err := tm.CreateServiceName(matchValue, name, hasPods, envIDs)
+func PostAdminTopologyUpdateService(db *sql.DB) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, ok := formID(c, "id")
+		if !ok {
+			return
+		}
+		envIDs, err := parseEnvironmentIDs(c)
 		if err != nil {
-			slog.Error("Failed to create service name: " + err.Error())
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
+		err = models.NewTopologyManager(db).UpdateServiceName(id, c.PostForm("match_value"), c.PostForm("name"), c.PostForm("has_pods") == "on", envIDs)
+		adminDone(c, err, http.StatusBadRequest, "topology_saved")
+	}
+}
 
-		slog.Info("Service name created: " + s.MatchValue + " -> " + s.Name)
-		c.Redirect(http.StatusSeeOther, "/admin?topology_saved=1")
+func PostAdminTopologyDeleteService(db *sql.DB) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if id, ok := formID(c, "id"); ok {
+			adminDone(c, models.NewTopologyManager(db).DeleteServiceName(id), http.StatusInternalServerError, "topology_deleted")
+		}
 	}
 }
 
@@ -302,60 +165,4 @@ func parseEnvironmentIDs(c *gin.Context) ([]int, error) {
 		envIDs = append(envIDs, id)
 	}
 	return envIDs, nil
-}
-
-// PostAdminTopologyUpdateService updates an existing service name mapping.
-// Expects form fields: id (int), match_value (string), name (string), display_order (int).
-func PostAdminTopologyUpdateService(db *sql.DB) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		idStr := c.PostForm("id")
-		id, err := strconv.Atoi(idStr)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid id"})
-			return
-		}
-
-		matchValue := c.PostForm("match_value")
-		name := c.PostForm("name")
-		hasPods := c.PostForm("has_pods") == "on"
-
-		envIDs, err := parseEnvironmentIDs(c)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-			return
-		}
-
-		tm := models.NewTopologyManager(db)
-		if err := tm.UpdateServiceName(id, matchValue, name, hasPods, envIDs); err != nil {
-			slog.Error("Failed to update service name: " + err.Error())
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-			return
-		}
-
-		slog.Info("Service name updated: id=" + idStr)
-		c.Redirect(http.StatusSeeOther, "/admin?topology_saved=1")
-	}
-}
-
-// PostAdminTopologyDeleteService deletes a service name mapping.
-// Expects form field: id (int).
-func PostAdminTopologyDeleteService(db *sql.DB) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		idStr := c.PostForm("id")
-		id, err := strconv.Atoi(idStr)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid id"})
-			return
-		}
-
-		tm := models.NewTopologyManager(db)
-		if err := tm.DeleteServiceName(id); err != nil {
-			slog.Error("Failed to delete service name: " + err.Error())
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-			return
-		}
-
-		slog.Info("Service name deleted: id=" + idStr)
-		c.Redirect(http.StatusSeeOther, "/admin?topology_deleted=1")
-	}
 }

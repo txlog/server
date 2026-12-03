@@ -4,65 +4,19 @@ import (
 	"cmp"
 	"crypto/tls"
 	"database/sql"
-	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/go-ldap/ldap/v3"
-	"github.com/txlog/server/models"
 )
 
-// CategorizeAuthError categorizes LDAP authentication errors for user feedback
-func CategorizeAuthError(err error) string {
-	if err == nil {
-		return "auth_failed"
-	}
-
-	errStr := err.Error()
-
-	// Check for configuration issues
-	if strings.Contains(errStr, "Naming Violation") ||
-		strings.Contains(errStr, "Not a subtree of the base tree") {
-		return "ldap_config_error"
-	}
-
-	if strings.Contains(errStr, "failed to connect to LDAP") ||
-		strings.Contains(errStr, "dial tcp") ||
-		strings.Contains(errStr, "connection refused") {
-		return "ldap_connection_error"
-	}
-
-	if strings.Contains(errStr, "failed to bind with service account") {
-		return "ldap_bind_error"
-	}
-
-	if strings.Contains(errStr, "invalid credentials") {
-		return "invalid_credentials"
-	}
-
-	if strings.Contains(errStr, "user not found") {
-		return "user_not_found"
-	}
-
-	if strings.Contains(errStr, "not a member of any authorized group") {
-		return "unauthorized_group"
-	}
-
-	// Default fallback
-	return "auth_failed"
-}
-
 type LDAPService struct {
-	DB *sql.DB
+	db *sql.DB
 }
 
-// NewLDAPService creates a new LDAP service instance
-// Returns nil if LDAP is not configured (optional authentication)
-//
-// Environment Variables:
+// NewLDAPService returns nil when LDAP_HOST is unset. It reads:
 //   - LDAP_HOST: LDAP server host (e.g., ldap.example.com)
 //   - LDAP_PORT: LDAP server port (default: 389 for LDAP, 636 for LDAPS)
 //   - LDAP_USE_TLS: Use TLS connection (default: false)
@@ -76,12 +30,10 @@ type LDAPService struct {
 func NewLDAPService(db *sql.DB) (*LDAPService, error) {
 	host := os.Getenv("LDAP_HOST")
 
-	// If LDAP host is not provided, return nil (no error)
 	if host == "" {
 		return nil, nil
 	}
 
-	// Validate required configuration
 	baseDN := os.Getenv("LDAP_BASE_DN")
 	if baseDN == "" {
 		return nil, fmt.Errorf("LDAP_BASE_DN is required when LDAP_HOST is set")
@@ -95,103 +47,64 @@ func NewLDAPService(db *sql.DB) (*LDAPService, error) {
 	}
 
 	return &LDAPService{
-		DB: db,
+		db: db,
 	}, nil
 }
 
-// IsLDAPConfigured checks if LDAP is properly configured
-func IsLDAPConfigured() bool {
-	host := os.Getenv("LDAP_HOST")
-	baseDN := os.Getenv("LDAP_BASE_DN")
-	adminGroup := os.Getenv("LDAP_ADMIN_GROUP")
-	viewerGroup := os.Getenv("LDAP_VIEWER_GROUP")
+// Authenticate checks the password against the directory and requires
+// membership of the admin or viewer group, then records the user.
+func (s *LDAPService) Authenticate(username, password string) (*User, error) {
+	slog.Info("LDAP authentication attempt for user: " + username)
 
-	return host != "" && baseDN != "" && (adminGroup != "" || viewerGroup != "")
-}
-
-// Authenticate authenticates a user against LDAP
-func (s *LDAPService) Authenticate(username, password string) (*models.User, error) {
-	if username == "" || password == "" {
-		return nil, fmt.Errorf("username and password are required")
-	}
-
-	slog.Info(fmt.Sprintf("LDAP authentication attempt for user: %s", username))
-
-	// Connect to LDAP
 	conn, err := s.connect()
 	if err != nil {
-		return nil, fmt.Errorf("failed to connect to LDAP: %w", err)
+		return nil, &LoginError{"ldap_connection_error", err}
 	}
 	defer conn.Close()
 
-	slog.Debug("LDAP connection established")
-
-	// Bind with service account if configured
 	bindDN := os.Getenv("LDAP_BIND_DN")
 	bindPassword := os.Getenv("LDAP_BIND_PASSWORD")
-
-	if bindDN != "" && bindPassword != "" {
-		slog.Debug(fmt.Sprintf("Binding with service account: %s", bindDN))
-		err = conn.Bind(bindDN, bindPassword)
-		if err != nil {
-			return nil, fmt.Errorf("failed to bind with service account: %w", err)
+	bindService := func() error {
+		if bindDN == "" || bindPassword == "" {
+			return nil
 		}
-		slog.Debug("Service account bind successful")
-	} else {
-		slog.Debug("No service account configured, using anonymous bind")
+		return conn.Bind(bindDN, bindPassword)
 	}
 
-	// Search for user
+	if err := bindService(); err != nil {
+		return nil, &LoginError{"ldap_bind_error", err}
+	}
+
 	userDN, userAttrs, err := s.searchUser(conn, username)
 	if err != nil {
-		return nil, fmt.Errorf("user not found: %w", err)
-	}
-
-	slog.Info(fmt.Sprintf("User found in LDAP: %s", userDN))
-
-	// Authenticate user
-	slog.Debug("Attempting user bind with provided credentials")
-	err = conn.Bind(userDN, password)
-	if err != nil {
-		slog.Warn(fmt.Sprintf("User bind failed for %s: %v", userDN, err))
-		return nil, fmt.Errorf("invalid credentials: %w", err)
-	}
-
-	slog.Debug("User credentials validated successfully")
-
-	// Re-bind with service account to check group membership
-	if bindDN != "" && bindPassword != "" {
-		err = conn.Bind(bindDN, bindPassword)
-		if err != nil {
-			return nil, fmt.Errorf("failed to re-bind with service account: %w", err)
+		// Directory servers word these in their own messages.
+		if strings.Contains(err.Error(), "Naming Violation") || strings.Contains(err.Error(), "Not a subtree of the base tree") {
+			return nil, &LoginError{"ldap_config_error", err}
 		}
+		return nil, &LoginError{"invalid_credentials", err}
 	}
 
-	// Check group membership
-	isAdmin, isViewer, err := s.checkGroupMembership(conn, userDN)
-	if err != nil {
-		return nil, fmt.Errorf("failed to check group membership: %w", err)
+	if err := conn.Bind(userDN, password); err != nil {
+		slog.Warn(fmt.Sprintf("User bind failed for %s: %v", userDN, err))
+		return nil, &LoginError{"invalid_credentials", err}
 	}
 
+	// Group membership is read with the service account's rights.
+	if err := bindService(); err != nil {
+		return nil, &LoginError{"auth_failed", err}
+	}
+
+	isAdmin, isViewer := s.checkGroupMembership(conn, userDN)
 	if !isAdmin && !isViewer {
-		return nil, fmt.Errorf("user is not a member of any authorized group")
+		return nil, &LoginError{"unauthorized_group", fmt.Errorf("%s is not a member of any authorized group", userDN)}
 	}
 
-	// Extract user information
-	// Fallback to a synthetic address if email is not set
-	email := cmp.Or(s.getAttributeValue(userAttrs, "mail"), username+"@local")
-	name := cmp.Or(
-		s.getAttributeValue(userAttrs, "cn"),
-		s.getAttributeValue(userAttrs, "displayName"),
-		username,
-	)
-
-	// Create or update user in database
+	email := cmp.Or(userAttrs["mail"], username+"@local")
+	name := cmp.Or(userAttrs["cn"], userAttrs["displayName"], username)
 	user, err := s.createOrUpdateUser(username, email, name, isAdmin)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create/update user: %w", err)
+		return nil, &LoginError{"auth_failed", err}
 	}
-
 	return user, nil
 }
 
@@ -200,7 +113,6 @@ func (s *LDAPService) connect() (*ldap.Conn, error) {
 	port := os.Getenv("LDAP_PORT")
 	useTLS := strings.ToLower(os.Getenv("LDAP_USE_TLS")) == "true"
 
-	// Default ports
 	if port == "" {
 		if useTLS {
 			port = "636"
@@ -233,7 +145,6 @@ func (s *LDAPService) searchUser(conn *ldap.Conn, username string) (string, map[
 
 	filter := fmt.Sprintf(userFilter, ldap.EscapeFilter(username))
 
-	// Log search parameters for debugging
 	slog.Debug(fmt.Sprintf("LDAP user search: baseDN=%s, filter=%s", baseDN, filter))
 
 	searchRequest := ldap.NewSearchRequest(
@@ -279,46 +190,27 @@ func (s *LDAPService) searchUser(conn *ldap.Conn, username string) (string, map[
 	return userDN, attrs, nil
 }
 
-func (s *LDAPService) checkGroupMembership(conn *ldap.Conn, userDN string) (bool, bool, error) {
-	adminGroup := os.Getenv("LDAP_ADMIN_GROUP")
-	viewerGroup := os.Getenv("LDAP_VIEWER_GROUP")
-	groupFilter := os.Getenv("LDAP_GROUP_FILTER")
-	if groupFilter == "" {
-		groupFilter = "(member=%s)"
-	}
-
-	isAdmin := false
-	isViewer := false
-
-	// Check admin group membership
-	if adminGroup != "" {
-		isMember, err := s.isGroupMember(conn, userDN, adminGroup, groupFilter)
-		if err != nil {
-			slog.Error(fmt.Sprintf("Failed to check admin group membership: %v", err))
-		} else {
-			isAdmin = isMember
+// checkGroupMembership reports membership of LDAP_ADMIN_GROUP and
+// LDAP_VIEWER_GROUP. A group that cannot be searched counts as not a member.
+func (s *LDAPService) checkGroupMembership(conn *ldap.Conn, userDN string) (isAdmin, isViewer bool) {
+	groupFilter := cmp.Or(os.Getenv("LDAP_GROUP_FILTER"), "(member=%s)")
+	member := func(group string) bool {
+		if group == "" {
+			return false
 		}
-	}
-
-	// Check viewer group membership
-	if viewerGroup != "" {
-		isMember, err := s.isGroupMember(conn, userDN, viewerGroup, groupFilter)
+		ok, err := s.isGroupMember(conn, userDN, group, groupFilter)
 		if err != nil {
-			slog.Error(fmt.Sprintf("Failed to check viewer group membership: %v", err))
-		} else {
-			isViewer = isMember
+			slog.Error(fmt.Sprintf("Failed to check membership of %s: %v", group, err))
 		}
+		return ok
 	}
-
-	return isAdmin, isViewer, nil
+	return member(os.Getenv("LDAP_ADMIN_GROUP")), member(os.Getenv("LDAP_VIEWER_GROUP"))
 }
 
 func (s *LDAPService) isGroupMember(conn *ldap.Conn, userDN, groupDN, groupFilter string) (bool, error) {
-	// Check if the filter uses memberUid (posixGroup) instead of member/uniqueMember
-	// posixGroup uses only the uid value, not the full DN
+	// A posixGroup lists members by uid (memberUid), not by DN.
 	filterValue := userDN
 	if strings.Contains(groupFilter, "memberUid") {
-		// Extract uid from DN (e.g., "uid=john,ou=users,dc=example,dc=com" -> "john")
 		filterValue = extractUIDFromDN(userDN)
 		slog.Debug(fmt.Sprintf("Using memberUid filter, extracted uid: %s from DN: %s", filterValue, userDN))
 	}
@@ -339,197 +231,60 @@ func (s *LDAPService) isGroupMember(conn *ldap.Conn, userDN, groupDN, groupFilte
 
 	result, err := conn.Search(searchRequest)
 	if err != nil {
-		// If group doesn't exist or search fails, user is not a member
 		return false, err
 	}
 
 	return len(result.Entries) > 0, nil
 }
 
-// extractUIDFromDN extracts the uid value from a DN
-// Example: "uid=john.doe,ou=users,dc=example,dc=com" -> "john.doe"
+// extractUIDFromDN returns the uid of a DN such as
+// "uid=john.doe,ou=users,dc=example,dc=com", or the whole DN when it does not
+// start with a uid.
 func extractUIDFromDN(dn string) string {
-	// Split by comma to get RDN components
-	parts := strings.Split(dn, ",")
-	if len(parts) == 0 {
+	first, _, _ := strings.Cut(dn, ",")
+	attr, value, ok := strings.Cut(strings.TrimSpace(first), "=")
+	if !ok || !strings.EqualFold(strings.TrimSpace(attr), "uid") {
 		return dn
 	}
-
-	// Get the first component (should be uid=value)
-	firstPart := strings.TrimSpace(parts[0])
-
-	// Split by = to separate attribute from value
-	kvPair := strings.SplitN(firstPart, "=", 2)
-	if len(kvPair) != 2 {
-		return dn
-	}
-
-	// Check if it's a uid attribute
-	attr := strings.ToLower(strings.TrimSpace(kvPair[0]))
-	value := strings.TrimSpace(kvPair[1])
-
-	if attr == "uid" {
-		return value
-	}
-
-	// If not uid, return the whole DN (fallback)
-	return dn
+	return strings.TrimSpace(value)
 }
 
-func (s *LDAPService) getAttributeValue(attrs map[string]string, key string) string {
-	if val, ok := attrs[key]; ok {
-		return val
-	}
-	return ""
-}
-
-func (s *LDAPService) createOrUpdateUser(username, email, name string, isAdmin bool) (*models.User, error) {
-	// Use username as the unique identifier (sub field)
+// createOrUpdateUser records the LDAP user. A user who first signed in
+// through OIDC keeps their OIDC subject; LDAP group membership decides whether
+// they administer the server either way.
+func (s *LDAPService) createOrUpdateUser(username, email, name string, isAdmin bool) (*User, error) {
 	ldapSub := "ldap:" + username
 
-	// Check if user already exists by email
-	existingUser, err := s.getUserByEmail(email)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	existing, err := findUser(s.db, "email", email)
+	if err != nil {
 		return nil, fmt.Errorf("failed to check existing user: %w", err)
 	}
-
-	now := time.Now()
-
-	if existingUser != nil {
-		// User exists. If their sub is from OIDC, do not change it.
-		if !strings.HasPrefix(existingUser.Sub, "ldap:") {
-			// This is an OIDC user. Update details but NOT sub.
-			updateQuery := `
-				UPDATE users 
-				SET name = $1, is_admin = $2, updated_at = $3, last_login_at = $4
-				WHERE email = $5
-				RETURNING id, sub, email, name, COALESCE(picture, '') as picture, is_active, is_admin, created_at, updated_at, last_login_at
-			`
-			user := &models.User{}
-			err = s.DB.QueryRow(updateQuery, name, isAdmin, now, now, email).Scan(
-				&user.ID, &user.Sub, &user.Email, &user.Name, &user.Picture,
-				&user.IsActive, &user.IsAdmin, &user.CreatedAt, &user.UpdatedAt, &user.LastLoginAt,
-			)
-			if err != nil {
-				return nil, fmt.Errorf("failed to update OIDC user with LDAP details: %w", err)
-			}
-			return user, nil
+	if existing == nil || strings.HasPrefix(existing.Sub, "ldap:") {
+		existing, err = findUser(s.db, "sub", ldapSub)
+		if err != nil {
+			return nil, fmt.Errorf("failed to check existing user: %w", err)
 		}
 	}
 
-	// Check if user already exists by sub
-	existingUser, err = s.getUserBySub(ldapSub)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return nil, fmt.Errorf("failed to check existing user: %w", err)
-	}
-
-	if existingUser != nil {
-		// Update existing user
-		updateQuery := `
-			UPDATE users 
-			SET email = $2, name = $3, is_admin = $4, updated_at = $5, last_login_at = $6
-			WHERE sub = $1
-			RETURNING id, sub, email, name, COALESCE(picture, '') as picture, is_active, is_admin, created_at, updated_at, last_login_at
-		`
-
-		user := &models.User{}
-		err = s.DB.QueryRow(updateQuery, ldapSub, email, name, isAdmin, now, now).Scan(
-			&user.ID, &user.Sub, &user.Email, &user.Name, &user.Picture,
-			&user.IsActive, &user.IsAdmin, &user.CreatedAt, &user.UpdatedAt, &user.LastLoginAt,
-		)
-
+	if existing != nil {
+		user, err := scanUser(s.db.QueryRow(`
+			UPDATE users
+			SET email = $1, name = $2, is_admin = $3, updated_at = NOW(), last_login_at = NOW()
+			WHERE id = $4
+			RETURNING `+userColumns, email, name, isAdmin, existing.ID))
 		if err != nil {
 			return nil, fmt.Errorf("failed to update user: %w", err)
 		}
-
 		return user, nil
 	}
 
-	// Create new user
-	insertQuery := `
+	user, err := scanUser(s.db.QueryRow(`
 		INSERT INTO users (sub, email, name, picture, is_active, is_admin, created_at, updated_at, last_login_at)
-		VALUES ($1, $2, $3, '', true, $4, $5, $5, $5)
-		RETURNING id, sub, email, name, COALESCE(picture, '') as picture, is_active, is_admin, created_at, updated_at, last_login_at
-	`
-
-	user := &models.User{}
-	err = s.DB.QueryRow(insertQuery, ldapSub, email, name, isAdmin, now).Scan(
-		&user.ID, &user.Sub, &user.Email, &user.Name, &user.Picture,
-		&user.IsActive, &user.IsAdmin, &user.CreatedAt, &user.UpdatedAt, &user.LastLoginAt,
-	)
-
+		VALUES ($1, $2, $3, '', true, $4, NOW(), NOW(), NOW())
+		RETURNING `+userColumns, ldapSub, email, name, isAdmin))
 	if err != nil {
 		return nil, fmt.Errorf("failed to create user: %w", err)
 	}
-
 	slog.Info(fmt.Sprintf("LDAP user created: %s (%s) - Admin: %v", user.Name, user.Email, isAdmin))
-
 	return user, nil
-}
-
-func (s *LDAPService) getUserBySub(sub string) (*models.User, error) {
-	query := `
-		SELECT id, sub, email, name, COALESCE(picture, '') as picture, is_active, is_admin, created_at, updated_at, last_login_at
-		FROM users WHERE sub = $1
-	`
-
-	user := &models.User{}
-	err := s.DB.QueryRow(query, sub).Scan(
-		&user.ID, &user.Sub, &user.Email, &user.Name, &user.Picture,
-		&user.IsActive, &user.IsAdmin, &user.CreatedAt, &user.UpdatedAt, &user.LastLoginAt,
-	)
-
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, sql.ErrNoRows
-	}
-
-	return user, err
-}
-
-func (s *LDAPService) getUserByEmail(email string) (*models.User, error) {
-	query := `
-		SELECT id, sub, email, name, COALESCE(picture, '') as picture, is_active, is_admin, created_at, updated_at, last_login_at
-		FROM users WHERE email = $1
-	`
-
-	user := &models.User{}
-	err := s.DB.QueryRow(query, email).Scan(
-		&user.ID, &user.Sub, &user.Email, &user.Name, &user.Picture,
-		&user.IsActive, &user.IsAdmin, &user.CreatedAt, &user.UpdatedAt, &user.LastLoginAt,
-	)
-
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, sql.ErrNoRows
-	}
-
-	return user, err
-}
-
-// CreateUserSession creates a new user session (reuses OIDC session logic)
-func (s *LDAPService) CreateUserSession(userID int) (string, error) {
-	sessionID, err := generateSessionID()
-	if err != nil {
-		return "", fmt.Errorf("failed to generate session ID: %w", err)
-	}
-
-	expiresAt := time.Now().Add(24 * time.Hour * 7) // 7 days
-
-	query := `
-		INSERT INTO user_sessions (id, user_id, created_at, expires_at, is_active)
-		VALUES ($1, $2, $3, $4, true)
-	`
-
-	_, err = s.DB.Exec(query, sessionID, userID, time.Now(), expiresAt)
-	if err != nil {
-		return "", fmt.Errorf("failed to create user session: %w", err)
-	}
-
-	return sessionID, nil
-}
-
-// InvalidateUserSession invalidates a user session
-func (s *LDAPService) InvalidateUserSession(sessionID string) error {
-	query := `UPDATE user_sessions SET is_active = false WHERE id = $1`
-	_, err := s.DB.Exec(query, sessionID)
-	return err
 }

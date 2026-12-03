@@ -35,7 +35,7 @@
             <div class="flex gap-3 mb-4">
               {{ template "icon-info" "w-5 h-5 text-kumo-brand flex-shrink-0 mt-0.5" }}
               <p class="text-sm text-kumo-muted">Assets are considered <strong>inactive</strong> when they have not
-                sent any new data in the last <strong>15 days</strong>. This operation removes all data associated with
+                sent any new data in the last <strong>{{ staleDays }} days</strong>. This operation removes all data associated with
                 these servers (transactions, items, executions, and asset records).</p>
             </div>
             {{ if gt .inactiveAssetsCount 0 }}
@@ -63,7 +63,7 @@
               {{ template "icon-arrows-clockwise" "w-5 h-5 text-kumo-success flex-shrink-0 mt-0.5" }}
               <div>
                 <h4 class="font-semibold text-sm mb-1">No Inactive Assets</h4>
-                <p class="text-sm text-kumo-muted">All registered assets have reported data within the last 15
+                <p class="text-sm text-kumo-muted">All registered assets have reported data within the last {{ staleDays }}
                   days. No cleanup is needed.</p>
               </div>
             </div>

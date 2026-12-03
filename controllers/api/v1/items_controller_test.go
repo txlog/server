@@ -8,23 +8,9 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	_ "github.com/lib/pq"
+	"github.com/txlog/server/internal/testdb"
 	"github.com/txlog/server/models"
 )
-
-func setupItemsTestDB(t *testing.T) *sql.DB {
-	connStr := "host=localhost port=5432 user=postgres password=postgres dbname=txlog_test sslmode=disable"
-	db, err := sql.Open("postgres", connStr)
-	if err != nil {
-		t.Skip("Skipping test: PostgreSQL not available")
-	}
-
-	if err := db.Ping(); err != nil {
-		t.Skip("Skipping test: Cannot connect to PostgreSQL")
-	}
-
-	return db
-}
 
 func cleanupItemsTestData(t *testing.T, db *sql.DB) {
 	_, err := db.Exec("DELETE FROM transaction_items WHERE machine_id LIKE 'items-test-%'")
@@ -38,7 +24,7 @@ func cleanupItemsTestData(t *testing.T, db *sql.DB) {
 }
 
 func TestGetItems_RequiresMachineID(t *testing.T) {
-	db := setupItemsTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 
 	gin.SetMode(gin.TestMode)
@@ -55,7 +41,7 @@ func TestGetItems_RequiresMachineID(t *testing.T) {
 }
 
 func TestGetItems_NoTransactionsFound(t *testing.T) {
-	db := setupItemsTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 
 	gin.SetMode(gin.TestMode)
@@ -72,7 +58,7 @@ func TestGetItems_NoTransactionsFound(t *testing.T) {
 }
 
 func TestGetItems_ReturnsTransactionWithItems(t *testing.T) {
-	db := setupItemsTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 	defer cleanupItemsTestData(t, db)
 
@@ -129,7 +115,7 @@ func TestGetItems_ReturnsTransactionWithItems(t *testing.T) {
 }
 
 func TestGetItemIDs_RequiresMachineID(t *testing.T) {
-	db := setupItemsTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 
 	gin.SetMode(gin.TestMode)
@@ -146,7 +132,7 @@ func TestGetItemIDs_RequiresMachineID(t *testing.T) {
 }
 
 func TestGetItemIDs_NoTransactionsFound(t *testing.T) {
-	db := setupItemsTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 
 	gin.SetMode(gin.TestMode)
@@ -163,7 +149,7 @@ func TestGetItemIDs_NoTransactionsFound(t *testing.T) {
 }
 
 func TestGetItemIDs_ReturnsItemIDs(t *testing.T) {
-	db := setupItemsTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 	defer cleanupItemsTestData(t, db)
 
@@ -220,7 +206,7 @@ func TestGetItemIDs_ReturnsItemIDs(t *testing.T) {
 }
 
 func TestGetItems_SpecificTransactionID(t *testing.T) {
-	db := setupItemsTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 	defer cleanupItemsTestData(t, db)
 

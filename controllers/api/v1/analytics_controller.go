@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/lib/pq"
 	"github.com/txlog/server/models"
 )
 
@@ -20,7 +21,7 @@ import (
 //	@tags			reports
 //	@produce		json
 //	@param			days		query		int		false	"Number of days to analyze (default 7)"
-//	@param			severity	query		string	false	"Minimum severity filter (low, medium, high)"
+//	@param			severity	query		string	false	"Severity to keep (low, medium, high); all when omitted"
 //	@success		200			{object}	models.AnomalyReport
 //	@failure		400			{object}	map[string]string	"Bad request - invalid parameters"
 //	@failure		500			{object}	map[string]string	"Internal server error"
@@ -37,7 +38,9 @@ func GetAnomalies(database *sql.DB) gin.HandlerFunc {
 			return
 		}
 
-		if severityFilter != "" && severityFilter != "low" && severityFilter != "medium" && severityFilter != "high" {
+		switch models.AnomalySeverity(severityFilter) {
+		case "", models.SeverityLow, models.SeverityMedium, models.SeverityHigh:
+		default:
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid severity parameter (low, medium, high)"})
 			return
 		}
@@ -123,6 +126,9 @@ func detectAnomalies(ctx context.Context, database *sql.DB, days int, severityFi
 		report.Anomalies = append(report.Anomalies, anomaly)
 		affectedHosts[machineID] = true
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 
 	// Detect rapid changes (same package changed >3 times in 24h)
 	rapidChangeQuery := `
@@ -140,7 +146,7 @@ func detectAnomalies(ctx context.Context, database *sql.DB, days int, severityFi
 			FROM transaction_items ti
 			JOIN transactions t ON ti.transaction_id = t.transaction_id AND ti.machine_id = t.machine_id
 			WHERE t.begin_time >= NOW() - make_interval(days => $1)
-				AND ti.action IN ('Install', 'Upgrade', 'Downgrade', 'Erase', 'Reinstall')
+				AND ti.action IN ` + models.InstallActions + `
 		)
 		SELECT
 			machine_id,
@@ -167,9 +173,8 @@ func detectAnomalies(ctx context.Context, database *sql.DB, days int, severityFi
 		var changeCount int
 		var actions []string
 
-		if err := rows2.Scan(&machineID, &hostname, &pkg, &changeDay, &changeCount, &actions); err != nil {
-			// Handle array scanning issue
-			continue
+		if err := rows2.Scan(&machineID, &hostname, &pkg, &changeDay, &changeCount, pq.Array(&actions)); err != nil {
+			return nil, err
 		}
 
 		severity := models.SeverityMedium
@@ -199,8 +204,10 @@ func detectAnomalies(ctx context.Context, database *sql.DB, days int, severityFi
 		report.Anomalies = append(report.Anomalies, anomaly)
 		affectedHosts[machineID] = true
 	}
+	if err := rows2.Err(); err != nil {
+		return nil, err
+	}
 
-	// Detect downgrades
 	downgradeQuery := `
 		SELECT
 			ti.machine_id,
@@ -209,10 +216,17 @@ func detectAnomalies(ctx context.Context, database *sql.DB, days int, severityFi
 				WHEN ti.package LIKE 'Change %' THEN SUBSTRING(ti.package FROM 8)
 				ELSE ti.package
 			END AS package,
-			ti.version as to_version,
+			COALESCE(old.version, '') AS from_version,
+			ti.version AS to_version,
 			t.begin_time
 		FROM transaction_items ti
 		JOIN transactions t ON ti.transaction_id = t.transaction_id AND ti.machine_id = t.machine_id
+		LEFT JOIN LATERAL (
+			SELECT version FROM transaction_items
+			WHERE transaction_id = ti.transaction_id AND machine_id = ti.machine_id
+			  AND package = ti.package AND action = 'Downgraded'
+			LIMIT 1
+		) old ON true
 		WHERE t.begin_time >= NOW() - make_interval(days => $1)
 			AND ti.action = 'Downgrade'
 		ORDER BY t.begin_time DESC
@@ -225,10 +239,10 @@ func detectAnomalies(ctx context.Context, database *sql.DB, days int, severityFi
 	defer rows3.Close()
 
 	for rows3.Next() {
-		var machineID, hostname, pkg, toVersion string
+		var machineID, hostname, pkg, fromVersion, toVersion string
 		var beginTime time.Time
 
-		if err := rows3.Scan(&machineID, &hostname, &pkg, &toVersion, &beginTime); err != nil {
+		if err := rows3.Scan(&machineID, &hostname, &pkg, &fromVersion, &toVersion, &beginTime); err != nil {
 			return nil, err
 		}
 
@@ -245,16 +259,19 @@ func detectAnomalies(ctx context.Context, database *sql.DB, days int, severityFi
 			Description: fmt.Sprintf("Package '%s' was downgraded to version %s", pkg, toVersion),
 			Severity:    severity,
 			Details: models.DowngradeDetails{
-				Package:   pkg,
-				ToVersion: toVersion,
+				Package:     pkg,
+				FromVersion: fromVersion,
+				ToVersion:   toVersion,
 			},
 		}
 
 		report.Anomalies = append(report.Anomalies, anomaly)
 		affectedHosts[machineID] = true
 	}
+	if err := rows3.Err(); err != nil {
+		return nil, err
+	}
 
-	// Calculate summary
 	for _, anomaly := range report.Anomalies {
 		report.Summary.TotalCount++
 		report.Summary.ByType[string(anomaly.Type)]++

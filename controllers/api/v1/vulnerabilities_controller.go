@@ -10,15 +10,9 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/lib/pq"
+	"github.com/txlog/server/models"
+	"github.com/txlog/server/vulnerabilities"
 )
-
-// ecosystemMatchesAsset restricts a package_vulnerabilities row (pv) to the OSV
-// ecosystem of an asset (a).
-const ecosystemMatchesAsset = `(
-			      (a.os ILIKE '%AlmaLinux%' AND pv.ecosystem = 'AlmaLinux:' || SUBSTRING(a.os FROM '[0-9]+')) OR
-			      (a.os ILIKE '%Rocky%' AND pv.ecosystem = 'Rocky Linux:' || SUBSTRING(a.os FROM '[0-9]+')) OR
-			      ((a.os ILIKE '%Red Hat%' OR a.os ILIKE '%RHEL%' OR a.os ILIKE '%CentOS%' OR a.os ILIKE '%Oracle%') AND pv.ecosystem LIKE 'Red Hat:enterprise_linux:' || SUBSTRING(a.os FROM '[0-9]+') || '::%')
-			  )`
 
 var cvePattern = regexp.MustCompile(`^CVE-\d{4}-\d{4,}$`)
 
@@ -85,16 +79,14 @@ func GetCVEAssets(database *sql.DB) gin.HandlerFunc {
 			    SELECT DISTINCT ON (ti.machine_id, ti.package, ti.version, ti.release, ti.arch)
 			           ti.machine_id,
 			           ti.package || '-' || ti.version || '-' || COALESCE(ti.release, '') || '.' || COALESCE(ti.arch, '') AS build,
-			           ti.action IN ('Install', 'Upgrade', 'Downgrade', 'Reinstall', 'installed', 'upgrade') AS installed,
+			           ti.action IN `+models.InstallActions+` AS installed,
 			           COALESCE(t.end_time, t.begin_time) AS event_time
 			    FROM transaction_items ti
 			    JOIN transactions t ON t.transaction_id = ti.transaction_id AND t.machine_id = ti.machine_id
 			    JOIN assets a ON a.machine_id = ti.machine_id AND a.is_active
-			    JOIN package_vulnerabilities pv ON pv.package_name = ti.package AND pv.version = ti.version AND pv.release = COALESCE(ti.release, '')
-			      AND `+ecosystemMatchesAsset+`
+			    JOIN package_vulnerabilities pv ON `+vulnerabilities.ItemAdvisory+`
 			    WHERE pv.vulnerability_id = ANY($1)
-			      AND ti.action IN ('Install', 'Upgrade', 'Downgrade', 'Reinstall', 'installed', 'upgrade',
-			                        'Removed', 'Upgraded', 'Downgraded', 'Obsoleted', 'removed')
+			      AND ti.action IN `+models.ChangeActions+`
 			    ORDER BY ti.machine_id, ti.package, ti.version, ti.release, ti.arch, ti.transaction_id DESC, installed DESC
 			),
 			exposure AS (
@@ -112,7 +104,7 @@ func GetCVEAssets(database *sql.DB) gin.HandlerFunc {
 			           CASE
 			               WHEN e.vulnerable THEN 'vulnerable'
 			               WHEN e.machine_id IS NOT NULL THEN 'fixed'
-			               WHEN a.os ~* '(almalinux|rocky|red hat|rhel|centos|oracle).*[0-9]' THEN 'not_affected'
+			               WHEN `+vulnerabilities.Ecosystem("a.os")+` IS NOT NULL THEN 'not_affected'
 			               ELSE 'unknown'
 			           END AS status
 			    FROM assets a
@@ -173,20 +165,18 @@ func GetTransactionVulnerabilities(database *sql.DB) gin.HandlerFunc {
 			SELECT DISTINCT v.id, COALESCE(v.summary, ''), v.severity, v.cvss_score,
 			       ti.package, ti.version,
 			       CASE
-			           WHEN ti.action IN ('Removed', 'Upgraded', 'Downgraded', 'Obsoleted', 'removed') THEN 'fixed'
+			           WHEN ti.action IN `+models.RemoveActions+` THEN 'fixed'
 			           ELSE 'introduced'
 			       END as type
 			FROM transaction_items ti
 			JOIN assets a ON ti.machine_id = a.machine_id
-			JOIN package_vulnerabilities pv ON pv.package_name = ti.package AND pv.version = ti.version AND pv.release = COALESCE(ti.release, '')
-			  AND `+ecosystemMatchesAsset+`
+			JOIN package_vulnerabilities pv ON `+vulnerabilities.ItemAdvisory+`
 			JOIN vulnerabilities v ON v.id = pv.vulnerability_id
 			WHERE ti.machine_id = $1
 			  AND ti.transaction_id = $2
 			  -- Only package changes count: an action such as "Reason Change"
 			  -- names an installed build without installing or removing it.
-			  AND ti.action IN ('Install', 'Upgrade', 'Downgrade', 'Reinstall', 'installed', 'upgrade',
-			                    'Removed', 'Upgraded', 'Downgraded', 'Obsoleted', 'removed')
+			  AND ti.action IN `+models.ChangeActions+`
 			ORDER BY v.cvss_score DESC, v.id ASC`,
 			machineID,
 			transactionID,
@@ -199,18 +189,20 @@ func GetTransactionVulnerabilities(database *sql.DB) gin.HandlerFunc {
 		}
 		defer rows.Close()
 
-		var vulns []TransactionVulnerability
+		vulns := []TransactionVulnerability{}
 		for rows.Next() {
 			var v TransactionVulnerability
 			if err := rows.Scan(&v.ID, &v.Summary, &v.Severity, &v.CvssScore, &v.Package, &v.Version, &v.Type); err != nil {
 				slog.Error("Error scanning vulnerability: " + err.Error())
-				continue
+				c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "Internal server error"})
+				return
 			}
 			vulns = append(vulns, v)
 		}
-
-		if vulns == nil {
-			vulns = []TransactionVulnerability{}
+		if err := rows.Err(); err != nil {
+			slog.Error("Error scanning vulnerability: " + err.Error())
+			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "Internal server error"})
+			return
 		}
 
 		c.JSON(http.StatusOK, vulns)

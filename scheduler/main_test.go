@@ -2,27 +2,12 @@ package scheduler
 
 import (
 	"database/sql"
-	"sync"
 	"testing"
 	"time"
 
 	_ "github.com/lib/pq"
+	"github.com/txlog/server/internal/testdb"
 )
-
-// setupTestDB creates a test database connection for scheduler tests
-func setupTestDB(t *testing.T) *sql.DB {
-	connStr := "host=localhost port=5432 user=postgres password=postgres dbname=txlog_test sslmode=disable"
-	db, err := sql.Open("postgres", connStr)
-	if err != nil {
-		t.Skip("Skipping test: PostgreSQL not available")
-	}
-
-	if err := db.Ping(); err != nil {
-		t.Skip("Skipping test: Cannot connect to PostgreSQL")
-	}
-
-	return db
-}
 
 // cleanupTestData removes all test data
 func cleanupTestData(t *testing.T, db *sql.DB) {
@@ -32,103 +17,9 @@ func cleanupTestData(t *testing.T, db *sql.DB) {
 	}
 }
 
-// TestWithLock covers the advisory lock that keeps two instances from running
-// the same job at once: it runs the work when the lock is free, skips it when
-// another holder has it, and gives the lock back when the work returns.
-func TestWithLock(t *testing.T) {
-	db := setupTestDB(t)
-	defer db.Close()
-
-	const lockName = "test-with-lock"
-
-	t.Run("Runs the function when the lock is free", func(t *testing.T) {
-		ran := false
-		withLock(db, lockName, func() { ran = true })
-		if !ran {
-			t.Error("Expected withLock to run the function")
-		}
-	})
-
-	t.Run("Releases the lock when the function returns", func(t *testing.T) {
-		withLock(db, lockName, func() {})
-
-		ran := false
-		withLock(db, lockName, func() { ran = true })
-		if !ran {
-			t.Error("Expected the lock to be free for a second call")
-		}
-	})
-
-	t.Run("Skips the function while another holder has the lock", func(t *testing.T) {
-		inner := false
-		withLock(db, lockName, func() {
-			// A nested call stands in for a second instance: the lock lives on
-			// its own connection, so this competes for it exactly as another
-			// process would.
-			withLock(db, lockName, func() { inner = true })
-
-			if !IsJobRunning(db, lockName) {
-				t.Error("Expected IsJobRunning to report the job as running")
-			}
-		})
-
-		if inner {
-			t.Error("Expected the nested call to be skipped while the lock was held")
-		}
-	})
-
-	t.Run("Reports the job as not running once the lock is released", func(t *testing.T) {
-		withLock(db, lockName, func() {})
-
-		if IsJobRunning(db, lockName) {
-			t.Error("Expected IsJobRunning to report the job as not running")
-		}
-	})
-}
-
-// TestConcurrentWithLock verifies that exactly one of several simultaneous
-// callers gets to run.
-func TestConcurrentWithLock(t *testing.T) {
-	db := setupTestDB(t)
-	defer db.Close()
-
-	const lockName = "test-concurrent-lock"
-
-	var mu sync.Mutex
-	ran := 0
-	release := make(chan struct{})
-	var wg sync.WaitGroup
-
-	for range 5 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			withLock(db, lockName, func() {
-				mu.Lock()
-				ran++
-				mu.Unlock()
-				// Hold the lock until every goroutine has had its attempt, so
-				// the losers cannot simply be running one after the other.
-				<-release
-			})
-		}()
-	}
-
-	// Give the losers time to fail their attempt, then let the winner finish.
-	time.Sleep(500 * time.Millisecond)
-	close(release)
-	wg.Wait()
-
-	mu.Lock()
-	defer mu.Unlock()
-	if ran != 1 {
-		t.Errorf("Expected exactly 1 goroutine to run the job, got %d", ran)
-	}
-}
-
 // TestHousekeepingJob tests the housekeepingJob function
 func TestHousekeepingJob(t *testing.T) {
-	db := setupTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 	defer cleanupTestData(t, db)
 
@@ -170,7 +61,7 @@ func TestHousekeepingJob(t *testing.T) {
 		}
 
 		// Run housekeeping job
-		housekeepingJob(db)
+		housekeep(db)
 
 		// Count executions after housekeeping
 		var countAfter int
@@ -199,7 +90,7 @@ func TestHousekeepingJob(t *testing.T) {
 
 // TestHousekeepingJobWithDefaultRetention tests housekeeping with default retention
 func TestHousekeepingJobWithDefaultRetention(t *testing.T) {
-	db := setupTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 	defer cleanupTestData(t, db)
 
@@ -222,7 +113,7 @@ func TestHousekeepingJobWithDefaultRetention(t *testing.T) {
 		}
 
 		// Run housekeeping with default retention
-		housekeepingJob(db)
+		housekeep(db)
 
 		// Verify old execution was deleted
 		var count int
@@ -239,7 +130,7 @@ func TestHousekeepingJobWithDefaultRetention(t *testing.T) {
 
 // TestHousekeepingJobWithInvalidRetention tests housekeeping with invalid retention value
 func TestHousekeepingJobWithInvalidRetention(t *testing.T) {
-	db := setupTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 	defer cleanupTestData(t, db)
 
@@ -267,7 +158,7 @@ func TestHousekeepingJobWithInvalidRetention(t *testing.T) {
 		}
 
 		// Run housekeeping (should not delete anything with invalid value)
-		housekeepingJob(db)
+		housekeep(db)
 
 		// Count after
 		var countAfter int

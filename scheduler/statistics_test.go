@@ -1,4 +1,4 @@
-package statistics
+package scheduler
 
 import (
 	"database/sql"
@@ -7,26 +7,11 @@ import (
 	"time"
 
 	_ "github.com/lib/pq"
-	"github.com/txlog/server/database"
+	"github.com/txlog/server/internal/testdb"
 )
 
-// setupTestDB creates a test database connection for statistics tests
-func setupTestDB(t *testing.T) *sql.DB {
-	connStr := "host=localhost port=5432 user=postgres password=postgres dbname=txlog_test sslmode=disable"
-	db, err := sql.Open("postgres", connStr)
-	if err != nil {
-		t.Skip("Skipping test: PostgreSQL not available")
-	}
-
-	if err := db.Ping(); err != nil {
-		t.Skip("Skipping test: Cannot connect to PostgreSQL")
-	}
-
-	return db
-}
-
 // cleanupTestData removes all test data
-func cleanupTestData(t *testing.T, db *sql.DB) {
+func cleanupStatsData(t *testing.T, db *sql.DB) {
 	_, err := db.Exec("DELETE FROM executions WHERE machine_id LIKE 'stats-test-%'")
 	if err != nil {
 		t.Logf("Warning: Failed to cleanup executions: %v", err)
@@ -47,14 +32,9 @@ func cleanupTestData(t *testing.T, db *sql.DB) {
 
 // TestCountExecutions tests the CountExecutions function
 func TestCountExecutions(t *testing.T) {
-	db := setupTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
-	defer cleanupTestData(t, db)
-
-	// Set the database connection for the statistics package
-	originalDB := database.Db
-	database.Db = db
-	defer func() { database.Db = originalDB }()
+	defer cleanupStatsData(t, db)
 
 	machineID := "stats-test-machine-001"
 
@@ -86,7 +66,7 @@ func TestCountExecutions(t *testing.T) {
 	})
 
 	t.Run("Count executions and verify statistics", func(t *testing.T) {
-		CountExecutions()
+		updateStatistics(db)
 
 		var value int
 		var percentage float64
@@ -114,13 +94,9 @@ func TestCountExecutions(t *testing.T) {
 
 // TestCountInstalledPackages tests the CountInstalledPackages function
 func TestCountInstalledPackages(t *testing.T) {
-	db := setupTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
-	defer cleanupTestData(t, db)
-
-	originalDB := database.Db
-	database.Db = db
-	defer func() { database.Db = originalDB }()
+	defer cleanupStatsData(t, db)
 
 	machineID := "stats-test-machine-002"
 
@@ -171,7 +147,7 @@ func TestCountInstalledPackages(t *testing.T) {
 	})
 
 	t.Run("Count installed packages and verify statistics", func(t *testing.T) {
-		CountInstalledPackages()
+		updateStatistics(db)
 
 		var value int
 		var percentage float64
@@ -199,13 +175,9 @@ func TestCountInstalledPackages(t *testing.T) {
 
 // TestCountUpgradedPackages tests the CountUpgradedPackages function
 func TestCountUpgradedPackages(t *testing.T) {
-	db := setupTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
-	defer cleanupTestData(t, db)
-
-	originalDB := database.Db
-	database.Db = db
-	defer func() { database.Db = originalDB }()
+	defer cleanupStatsData(t, db)
 
 	machineID := "stats-test-machine-003"
 
@@ -256,7 +228,7 @@ func TestCountUpgradedPackages(t *testing.T) {
 	})
 
 	t.Run("Count upgraded packages and verify statistics", func(t *testing.T) {
-		CountUpgradedPackages()
+		updateStatistics(db)
 
 		var value int
 		var percentage float64
@@ -284,13 +256,9 @@ func TestCountUpgradedPackages(t *testing.T) {
 
 // TestStatisticsWithZeroPreviousMonth tests percentage calculation when previous month is zero
 func TestStatisticsWithZeroPreviousMonth(t *testing.T) {
-	db := setupTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
-	defer cleanupTestData(t, db)
-
-	originalDB := database.Db
-	database.Db = db
-	defer func() { database.Db = originalDB }()
+	defer cleanupStatsData(t, db)
 
 	machineID := "stats-test-machine-004"
 
@@ -308,7 +276,7 @@ func TestStatisticsWithZeroPreviousMonth(t *testing.T) {
 	})
 
 	t.Run("Verify percentage is 0 when previous month is 0", func(t *testing.T) {
-		CountExecutions()
+		updateStatistics(db)
 
 		var value int
 		var percentage float64

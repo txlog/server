@@ -3,13 +3,15 @@ package models
 import (
 	"slices"
 	"testing"
+
+	"github.com/txlog/server/internal/testdb"
 )
 
 // TestTopologyServiceEnvironments verifies that a service's environment
 // associations round-trip through Create/List and that Update replaces them
 // instead of appending.
 func TestTopologyServiceEnvironments(t *testing.T) {
-	db := setupTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 
 	tm := NewTopologyManager(db)
@@ -106,11 +108,9 @@ func TestCompileTemplate(t *testing.T) {
 		},
 	}
 
-	tm := &TopologyManager{}
-
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := tm.CompileTemplate(tt.template)
+			got, err := compileTemplate(tt.template, nil, nil)
 			if tt.wantErr {
 				if err == nil {
 					t.Errorf("CompileTemplate(%q): expected error, got nil", tt.template)

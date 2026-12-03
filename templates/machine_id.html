@@ -4,11 +4,11 @@
     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
       <div>
         <p class="text-kumo-subtle text-sm mb-1">Asset Details</p>
-        <h2 class="font-bold text-2xl text-kumo-default">{{ .hostname }}</h2>
+        <h2 class="font-bold text-2xl text-kumo-default">{{ .asset.Hostname }}</h2>
       </div>
       <div class="flex items-center gap-3">
 
-        {{ if .needs_restarting }}
+        {{ if derefBool .asset.NeedsRestarting }}
         <div
           class="bg-kumo-warning/10 border border-kumo-warning/20 text-kumo-warning px-4 py-2 rounded-lg flex items-center gap-2 text-sm font-medium">
           {{ template "icon-warning" "w-4 h-4" }}
@@ -34,11 +34,11 @@
     </div>
     <div class="bg-kumo-control rounded-xl shadow-sm border border-kumo-line p-5 flex items-center gap-4">
       <span class="w-10 h-10 rounded-lg overflow-hidden bg-kumo-tint flex-shrink-0 border border-kumo-line">
-        <img src="/images/{{ with index .executions 0 }}{{ brand .OS }}{{ end }}" class="w-full h-full object-cover"
+        <img src="/images/{{ brand .asset.OS }}" class="w-full h-full object-cover"
           alt="">
       </span>
       <div>
-        <div class="font-medium text-kumo-default">{{ with index .executions 0 }}{{ .OS }}{{ end }}</div>
+        <div class="font-medium text-kumo-default">{{ .asset.OS }}</div>
         <div class="text-xs text-kumo-subtle">OS version</div>
       </div>
     </div>
@@ -47,7 +47,7 @@
         <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 256 256" class="text-kumo-success"><rect width="256" height="256" fill="none"/><rect x="32" y="48" width="192" height="160" rx="8" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="16"/><polyline points="64 104 96 128 64 152" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="16"/><line x1="112" y1="160" x2="144" y2="160" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="16"/></svg>
       </span>
       <div>
-        <div class="font-medium text-kumo-default">{{ with index .executions 0 }}{{ .AgentVersion }}{{ end }}</div>
+        <div class="font-medium text-kumo-default">{{ .asset.AgentVersion }}</div>
         <div class="text-xs text-kumo-subtle">Agent version</div>
       </div>
     </div>
@@ -264,7 +264,7 @@
             <td><kbd
                 class="bg-kumo-tint border border-kumo-line text-kumo-default text-xs font-mono px-2 py-1 rounded-md">{{ .Hostname }}</kbd>
             </td>
-            <td class="text-kumo-default">{{ formatDateTime .ExecutedAt }}</td>
+            <td class="text-kumo-default">{{ formatDateTime .LastSeen }}</td>
             <td class="text-kumo-default">{{ .AgentVersion }}</td>
             <td class="text-kumo-default">{{ .OS }}</td>
           </tr>
@@ -399,7 +399,7 @@
         class="text-kumo-muted hover:text-kumo-default transition-colors cursor-pointer">{{ template "icon-x" "w-5 h-5" }}</button>
     </div>
     <div class="overflow-y-auto flex-1 p-6 text-sm leading-relaxed text-kumo-default">
-      {{ .restarting_reason | text2html }}
+      {{ .asset.RestartingReason | text2html }}
     </div>
     <div class="border-t border-kumo-line px-6 py-4 flex-shrink-0">
       <button onclick="closeModal('modal-reason')" data-kumo-component="Button"
@@ -568,7 +568,7 @@
     btn.disabled = true;
     btnSpinner.classList.remove('hidden');
     btnText.textContent = 'Deleting...';
-    fetch('/assets/' + assetId, { method: 'DELETE' })
+    fetch('/admin/assets/' + assetId, { method: 'DELETE' })
       .then(function (response) {
         if (response.ok || response.redirected) {
           sessionStorage.setItem('assetDeleted', assetId);

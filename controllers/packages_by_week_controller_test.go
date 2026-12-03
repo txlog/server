@@ -10,23 +10,9 @@ import (
 
 	"github.com/gin-gonic/gin"
 	_ "github.com/lib/pq"
+	"github.com/txlog/server/internal/testdb"
 	"github.com/txlog/server/util"
 )
-
-// setupTestDB creates a test database connection
-func setupPackagesTestDB(t *testing.T) *sql.DB {
-	connStr := "host=localhost port=5432 user=postgres password=postgres dbname=txlog_test sslmode=disable"
-	db, err := sql.Open("postgres", connStr)
-	if err != nil {
-		t.Skip("Skipping test: PostgreSQL not available")
-	}
-
-	if err := db.Ping(); err != nil {
-		t.Skip("Skipping test: Cannot connect to PostgreSQL")
-	}
-
-	return db
-}
 
 // cleanupPackagesTestData removes all test data
 func cleanupPackagesTestData(t *testing.T, db *sql.DB) {
@@ -42,7 +28,7 @@ func cleanupPackagesTestData(t *testing.T, db *sql.DB) {
 
 // TestGetGraphData tests the getGraphData function
 func TestGetGraphData(t *testing.T) {
-	db := setupPackagesTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 	defer cleanupPackagesTestData(t, db)
 
@@ -163,7 +149,7 @@ func TestGetGraphData(t *testing.T) {
 
 // TestGetPackagesByWeekIndex tests the HTTP handler
 func TestGetPackagesByWeekIndex(t *testing.T) {
-	db := setupPackagesTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 	defer cleanupPackagesTestData(t, db)
 
@@ -196,7 +182,7 @@ func TestGetPackagesByWeekIndex(t *testing.T) {
 
 // TestGetGraphDataWithEmptyDatabase tests behavior with no data
 func TestGetGraphDataWithEmptyDatabase(t *testing.T) {
-	db := setupPackagesTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 	defer cleanupPackagesTestData(t, db)
 
@@ -220,7 +206,7 @@ func TestGetGraphDataWithEmptyDatabase(t *testing.T) {
 
 // TestGetGraphDataWithOnlyInstalls tests with only Install actions
 func TestGetGraphDataWithOnlyInstalls(t *testing.T) {
-	db := setupPackagesTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 	defer cleanupPackagesTestData(t, db)
 
@@ -270,7 +256,7 @@ func TestGetGraphDataWithOnlyInstalls(t *testing.T) {
 
 // TestGetGraphDataWithOnlyUpgrades tests with only Upgraded actions
 func TestGetGraphDataWithOnlyUpgrades(t *testing.T) {
-	db := setupPackagesTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 	defer cleanupPackagesTestData(t, db)
 

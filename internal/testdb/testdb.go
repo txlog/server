@@ -1,15 +1,12 @@
-// Package testdb prepares the database that the test suite expects.
-//
-// Every package with database-backed tests opens its own connection to
-// txlog_test and queries tables directly, but nothing applied the migrations,
-// so those tables did not exist and the tests failed as soon as PostgreSQL was
-// actually reachable. Each such package now calls EnsureSchema from TestMain.
+// Package testdb prepares the txlog_test database. Each package with
+// database-backed tests calls EnsureSchema from TestMain.
 package testdb
 
 import (
 	"database/sql"
 	"fmt"
 	"os"
+	"testing"
 
 	_ "github.com/lib/pq"
 	"github.com/txlog/server/database"
@@ -20,9 +17,8 @@ import (
 const ConnString = "host=localhost port=5432 user=postgres password=postgres dbname=txlog_test sslmode=disable"
 
 // RequireDBEnv names the variable that turns an unreachable database from a
-// reason to skip into a failure. Set it wherever a database is guaranteed —
-// make test and CI both do — so that a database that failed to start is
-// reported instead of quietly reducing the suite to nothing.
+// reason to skip into a failure. make test and CI set it, so a database that
+// failed to start is reported instead of skipping most of the suite.
 const RequireDBEnv = "TXLOG_TEST_REQUIRE_DB"
 
 // EnsureSchema applies every migration to the test database.
@@ -51,4 +47,17 @@ func EnsureSchema() error {
 	}
 
 	return database.Migrate(db)
+}
+
+// Open connects to the test database and skips the test when PostgreSQL is
+// unreachable.
+func Open(t testing.TB) *sql.DB {
+	db, err := sql.Open("postgres", ConnString)
+	if err == nil {
+		err = db.Ping()
+	}
+	if err != nil {
+		t.Skip("PostgreSQL not available: " + err.Error())
+	}
+	return db
 }

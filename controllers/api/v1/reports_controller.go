@@ -1,14 +1,13 @@
 package v1
 
 import (
-	"context"
 	"database/sql"
 	"log/slog"
 	"net/http"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
-	_ "github.com/lib/pq"
+	"github.com/txlog/server/models"
 )
 
 // MonthlyReportPackage represents a package update entry in the monthly report
@@ -41,121 +40,33 @@ type MonthlyReportResponse struct {
 //	@security		ApiKeyAuth
 func GetMonthlyReport(database *sql.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		monthStr := c.Query("month")
-		yearStr := c.Query("year")
-
-		if monthStr == "" || yearStr == "" {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "month and year parameters are required"})
+		month, year, err := models.ParseReportMonth(c.Query("month"), c.Query("year"))
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
 
-		month, err := strconv.Atoi(monthStr)
-		if err != nil || month < 1 || month > 12 {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid month parameter"})
-			return
-		}
-
-		year, err := strconv.Atoi(yearStr)
-		if err != nil || year < 2000 || year > 2100 {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid year parameter"})
-			return
-		}
-
-		packages, err := getMonthlyPackageReport(c.Request.Context(), database, month, year)
+		updates, err := models.MonthlyPackageUpdates(c.Request.Context(), database, month, year)
 		if err != nil {
 			slog.Error("Error getting monthly package report: " + err.Error())
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Internal server error"})
 			return
 		}
 
-		assetCount, err := getTotalActiveAssetsForReport(c.Request.Context(), database)
+		assetCount, err := models.CountActiveAssets(c.Request.Context(), database)
 		if err != nil {
 			slog.Error("Error getting total active assets: " + err.Error())
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Internal server error"})
 			return
 		}
 
-		response := MonthlyReportResponse{
-			Month:      month,
-			Year:       year,
-			AssetCount: assetCount,
-			Packages:   packages,
+		packages := make([]MonthlyReportPackage, 0, len(updates))
+		for _, u := range updates {
+			packages = append(packages, MonthlyReportPackage{OSVersion: u.OSVersion, PackageRPM: u.RPM(), AssetsAffected: u.Machines})
 		}
 
-		c.JSON(http.StatusOK, response)
+		c.JSON(http.StatusOK, MonthlyReportResponse{Month: month, Year: year, AssetCount: assetCount, Packages: packages})
 	}
-}
-
-// getMonthlyPackageReport retrieves package update data for a specific month
-func getMonthlyPackageReport(ctx context.Context, database *sql.DB, month, year int) ([]MonthlyReportPackage, error) {
-	query := `
-		WITH latest_executions AS (
-			SELECT DISTINCT ON (machine_id)
-				machine_id,
-				os
-			FROM executions
-			WHERE os IS NOT NULL AND os != ''
-			ORDER BY machine_id, executed_at DESC
-		)
-		SELECT
-			COALESCE(le.os, 'Unknown OS') AS os_version,
-			CONCAT(ti.package, '-', ti.version, '-', ti.release, '.', ti.arch) AS package_rpm,
-			COUNT(DISTINCT ti.machine_id) AS assets_affected
-		FROM
-			transaction_items AS ti
-		JOIN
-			transactions AS t ON ti.transaction_id = t.transaction_id AND ti.machine_id = t.machine_id
-		LEFT JOIN
-			latest_executions AS le ON ti.machine_id = le.machine_id
-		WHERE
-			ti.action IN ('Install', 'Upgraded')
-			AND EXTRACT(MONTH FROM t.begin_time) = $1
-			AND EXTRACT(YEAR FROM t.begin_time) = $2
-		GROUP BY
-			le.os, ti.package, ti.version, ti.release, ti.arch
-		ORDER BY
-			assets_affected DESC
-		LIMIT 500
-	`
-
-	rows, err := database.QueryContext(ctx, query, month, year)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	packages := []MonthlyReportPackage{}
-
-	for rows.Next() {
-		var pkg MonthlyReportPackage
-		err := rows.Scan(&pkg.OSVersion, &pkg.PackageRPM, &pkg.AssetsAffected)
-		if err != nil {
-			return nil, err
-		}
-		packages = append(packages, pkg)
-	}
-
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-
-	return packages, nil
-}
-
-// getTotalActiveAssetsForReport retrieves the count of active assets from the database
-func getTotalActiveAssetsForReport(ctx context.Context, database *sql.DB) (int, error) {
-	var count int
-	err := database.QueryRowContext(ctx, `
-		SELECT COUNT(*)
-		FROM assets
-		WHERE is_active = TRUE
-	`).Scan(&count)
-
-	if err != nil {
-		return 0, err
-	}
-
-	return count, nil
 }
 
 type VulnerabilitySeries struct {
@@ -178,12 +89,9 @@ type VulnerabilitySeries struct {
 //	@security		ApiKeyAuth
 func GetFixedVulnerabilities(database *sql.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		daysStr := c.Query("days")
 		days := 30
-		if daysStr != "" {
-			if d, err := strconv.Atoi(daysStr); err == nil && d > 0 {
-				days = d
-			}
+		if d, err := strconv.Atoi(c.Query("days")); err == nil && d > 0 {
+			days = d
 		}
 
 		query := `
@@ -206,19 +114,22 @@ func GetFixedVulnerabilities(database *sql.DB) gin.HandlerFunc {
 		}
 		defer rows.Close()
 
-		var series []VulnerabilitySeries
+		series := []VulnerabilitySeries{}
 		for rows.Next() {
 			var s VulnerabilitySeries
 			var date string
 			if err := rows.Scan(&date, &s.TotalFixed, &s.TotalCriticalFixed, &s.TotalRiskPointsReduced); err != nil {
-				continue
+				slog.Error("Error reading vulnerability series: " + err.Error())
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to query vulnerabilities series"})
+				return
 			}
 			s.Date = date[:10]
 			series = append(series, s)
 		}
-
-		if series == nil {
-			series = []VulnerabilitySeries{}
+		if err := rows.Err(); err != nil {
+			slog.Error("Error reading vulnerability series: " + err.Error())
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to query vulnerabilities series"})
+			return
 		}
 
 		c.JSON(http.StatusOK, series)

@@ -1,64 +1,68 @@
 package v1
 
 import (
-	"database/sql"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
-	_ "github.com/lib/pq"
+	"github.com/txlog/server/internal/testdb"
 	"github.com/txlog/server/models"
 )
 
-func setupAnalyticsTestDB(t *testing.T) *sql.DB {
-	connStr := "host=localhost port=5432 user=postgres password=postgres dbname=txlog_test sslmode=disable"
-	db, err := sql.Open("postgres", connStr)
-	if err != nil {
-		t.Skip("Skipping test: PostgreSQL not available")
-	}
-
-	if err := db.Ping(); err != nil {
-		t.Skip("Skipping test: Cannot connect to PostgreSQL")
-	}
-
-	return db
-}
-
-// =============== Anomaly Detection Tests ===============
-
-func TestGetAnomalies_ValidParameters(t *testing.T) {
-	db := setupAnalyticsTestDB(t)
+func TestGetAnomalies_RapidChange(t *testing.T) {
+	db := testdb.Open(t)
 	defer db.Close()
+
+	const machineID, hostname = "analytics-test-rapid", "analytics-test-rapid-host"
+	cleanup := func() {
+		db.Exec(`DELETE FROM transaction_items WHERE machine_id = $1`, machineID)
+		db.Exec(`DELETE FROM transactions WHERE machine_id = $1`, machineID)
+	}
+	cleanup()
+	defer cleanup()
+
+	day := time.Now().Truncate(24 * time.Hour).Add(time.Hour)
+	for i := range 4 {
+		if _, err := db.Exec(`
+			INSERT INTO transactions (transaction_id, machine_id, hostname, begin_time, end_time)
+			VALUES ($1, $2, $3, $4, $4)`, i+1, machineID, hostname, day.Add(time.Duration(i)*time.Minute)); err != nil {
+			t.Fatalf("Failed to insert transaction: %v", err)
+		}
+		if _, err := db.Exec(`
+			INSERT INTO transaction_items (transaction_id, machine_id, action, package, version, release, arch)
+			VALUES ($1, $2, 'Upgrade', 'openssl', $3, '1.el9', 'x86_64')`, i+1, machineID, fmt.Sprintf("3.0.%d", i)); err != nil {
+			t.Fatalf("Failed to insert item: %v", err)
+		}
+	}
 
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	router.GET("/v1/reports/anomalies", GetAnomalies(db))
 
-	req, _ := http.NewRequest("GET", "/v1/reports/anomalies", nil)
 	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-
+	router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/v1/reports/anomalies?days=7", nil))
 	if w.Code != http.StatusOK {
-		t.Errorf("Expected status 200, got %d", w.Code)
+		t.Fatalf("Expected status 200, got %d: %s", w.Code, w.Body.String())
 	}
 
 	var result models.AnomalyReport
 	if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
 		t.Fatalf("Failed to unmarshal response: %v", err)
 	}
-
-	if result.Anomalies == nil {
-		t.Error("Expected anomalies to be initialized")
+	for _, a := range result.Anomalies {
+		if a.Type == models.AnomalyRapidChange && a.MachineID == machineID {
+			return
+		}
 	}
-	if result.TimeWindow == "" {
-		t.Error("Expected time_window to be set")
-	}
+	t.Errorf("Expected a rapid_change anomaly for %s, got %+v", machineID, result.Anomalies)
 }
 
 func TestGetAnomalies_InvalidDays(t *testing.T) {
-	db := setupAnalyticsTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 
 	gin.SetMode(gin.TestMode)
@@ -89,7 +93,7 @@ func TestGetAnomalies_InvalidDays(t *testing.T) {
 }
 
 func TestGetAnomalies_InvalidSeverity(t *testing.T) {
-	db := setupAnalyticsTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 
 	gin.SetMode(gin.TestMode)
@@ -105,31 +109,8 @@ func TestGetAnomalies_InvalidSeverity(t *testing.T) {
 	}
 }
 
-func TestGetAnomalies_ValidSeverityFilters(t *testing.T) {
-	db := setupAnalyticsTestDB(t)
-	defer db.Close()
-
-	gin.SetMode(gin.TestMode)
-	router := gin.New()
-	router.GET("/v1/reports/anomalies", GetAnomalies(db))
-
-	severities := []string{"low", "medium", "high"}
-
-	for _, severity := range severities {
-		t.Run(severity, func(t *testing.T) {
-			req, _ := http.NewRequest("GET", "/v1/reports/anomalies?severity="+severity, nil)
-			w := httptest.NewRecorder()
-			router.ServeHTTP(w, req)
-
-			if w.Code != http.StatusOK {
-				t.Errorf("Expected status 200 for severity=%s, got %d", severity, w.Code)
-			}
-		})
-	}
-}
-
 func TestGetAnomalies_ResponseStructure(t *testing.T) {
-	db := setupAnalyticsTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 
 	gin.SetMode(gin.TestMode)

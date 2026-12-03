@@ -6,23 +6,8 @@ import (
 	"time"
 
 	_ "github.com/lib/pq"
+	"github.com/txlog/server/internal/testdb"
 )
-
-// setupTestDB creates a test database connection
-// This requires a PostgreSQL instance running with the txlog database
-func setupTestDB(t *testing.T) *sql.DB {
-	connStr := "host=localhost port=5432 user=postgres password=postgres dbname=txlog_test sslmode=disable"
-	db, err := sql.Open("postgres", connStr)
-	if err != nil {
-		t.Skip("Skipping test: PostgreSQL not available")
-	}
-
-	if err := db.Ping(); err != nil {
-		t.Skip("Skipping test: Cannot connect to PostgreSQL")
-	}
-
-	return db
-}
 
 // cleanupTestData removes test data from assets table
 func cleanupTestData(t *testing.T, db *sql.DB) {
@@ -32,12 +17,11 @@ func cleanupTestData(t *testing.T, db *sql.DB) {
 	}
 }
 
-func TestAssetManager_UpsertAsset_NewAsset(t *testing.T) {
-	db := setupTestDB(t)
+func TestUpsertAsset_NewAsset(t *testing.T) {
+	db := testdb.Open(t)
 	defer db.Close()
 	defer cleanupTestData(t, db)
 
-	am := NewAssetManager(db)
 	tx, err := db.Begin()
 	if err != nil {
 		t.Fatalf("Failed to begin transaction: %v", err)
@@ -48,7 +32,7 @@ func TestAssetManager_UpsertAsset_NewAsset(t *testing.T) {
 	machineID := "test-machine-001"
 	timestamp := time.Now()
 
-	err = am.UpsertAsset(tx, hostname, machineID, timestamp, sql.NullBool{}, sql.NullString{}, "", "")
+	err = UpsertAsset(tx, hostname, machineID, timestamp, nil)
 	if err != nil {
 		t.Errorf("UpsertAsset() failed for new asset: %v", err)
 	}
@@ -69,12 +53,11 @@ func TestAssetManager_UpsertAsset_NewAsset(t *testing.T) {
 	}
 }
 
-func TestAssetManager_UpsertAsset_UpdateExisting(t *testing.T) {
-	db := setupTestDB(t)
+func TestUpsertAsset_UpdateExisting(t *testing.T) {
+	db := testdb.Open(t)
 	defer db.Close()
 	defer cleanupTestData(t, db)
 
-	am := NewAssetManager(db)
 	tx, err := db.Begin()
 	if err != nil {
 		t.Fatalf("Failed to begin transaction: %v", err)
@@ -87,13 +70,13 @@ func TestAssetManager_UpsertAsset_UpdateExisting(t *testing.T) {
 	timestamp2 := time.Now()
 
 	// First insert
-	err = am.UpsertAsset(tx, hostname, machineID, timestamp1, sql.NullBool{}, sql.NullString{}, "", "")
+	err = UpsertAsset(tx, hostname, machineID, timestamp1, nil)
 	if err != nil {
 		t.Fatalf("First UpsertAsset() failed: %v", err)
 	}
 
 	// Second update
-	err = am.UpsertAsset(tx, hostname, machineID, timestamp2, sql.NullBool{}, sql.NullString{}, "", "")
+	err = UpsertAsset(tx, hostname, machineID, timestamp2, nil)
 	if err != nil {
 		t.Errorf("Second UpsertAsset() failed: %v", err)
 	}
@@ -115,12 +98,11 @@ func TestAssetManager_UpsertAsset_UpdateExisting(t *testing.T) {
 	}
 }
 
-func TestAssetManager_UpsertAsset_ReplacesOldAsset(t *testing.T) {
-	db := setupTestDB(t)
+func TestUpsertAsset_ReplacesOldAsset(t *testing.T) {
+	db := testdb.Open(t)
 	defer db.Close()
 	defer cleanupTestData(t, db)
 
-	am := NewAssetManager(db)
 	tx, err := db.Begin()
 	if err != nil {
 		t.Fatalf("Failed to begin transaction: %v", err)
@@ -133,13 +115,13 @@ func TestAssetManager_UpsertAsset_ReplacesOldAsset(t *testing.T) {
 	timestamp := time.Now()
 
 	// Insert old asset
-	err = am.UpsertAsset(tx, hostname, oldMachineID, timestamp.Add(-2*time.Hour), sql.NullBool{}, sql.NullString{}, "", "")
+	err = UpsertAsset(tx, hostname, oldMachineID, timestamp.Add(-2*time.Hour), nil)
 	if err != nil {
 		t.Fatalf("Failed to insert old asset: %v", err)
 	}
 
 	// Insert new asset with same hostname
-	err = am.UpsertAsset(tx, hostname, newMachineID, timestamp, sql.NullBool{}, sql.NullString{}, "", "")
+	err = UpsertAsset(tx, hostname, newMachineID, timestamp, nil)
 	if err != nil {
 		t.Errorf("Failed to insert new asset: %v", err)
 	}
@@ -190,12 +172,11 @@ func TestAssetManager_UpsertAsset_ReplacesOldAsset(t *testing.T) {
 	}
 }
 
-func TestAssetManager_UpsertAsset_ReactivatesInactive(t *testing.T) {
-	db := setupTestDB(t)
+func TestUpsertAsset_ReactivatesInactive(t *testing.T) {
+	db := testdb.Open(t)
 	defer db.Close()
 	defer cleanupTestData(t, db)
 
-	am := NewAssetManager(db)
 	tx, err := db.Begin()
 	if err != nil {
 		t.Fatalf("Failed to begin transaction: %v", err)
@@ -207,7 +188,7 @@ func TestAssetManager_UpsertAsset_ReactivatesInactive(t *testing.T) {
 	timestamp := time.Now()
 
 	// Insert asset
-	err = am.UpsertAsset(tx, hostname, machineID, timestamp.Add(-3*time.Hour), sql.NullBool{}, sql.NullString{}, "", "")
+	err = UpsertAsset(tx, hostname, machineID, timestamp.Add(-3*time.Hour), nil)
 	if err != nil {
 		t.Fatalf("Failed to insert asset: %v", err)
 	}
@@ -222,7 +203,7 @@ func TestAssetManager_UpsertAsset_ReactivatesInactive(t *testing.T) {
 	}
 
 	// Reactivate by upserting again
-	err = am.UpsertAsset(tx, hostname, machineID, timestamp, sql.NullBool{}, sql.NullString{}, "", "")
+	err = UpsertAsset(tx, hostname, machineID, timestamp, nil)
 	if err != nil {
 		t.Errorf("Failed to reactivate asset: %v", err)
 	}
@@ -248,96 +229,11 @@ func TestAssetManager_UpsertAsset_ReactivatesInactive(t *testing.T) {
 	}
 }
 
-func TestAssetManager_GetActiveAsset(t *testing.T) {
-	db := setupTestDB(t)
+func TestUpsertAsset_OneActivePerMachineAndHostname(t *testing.T) {
+	db := testdb.Open(t)
 	defer db.Close()
 	defer cleanupTestData(t, db)
 
-	am := NewAssetManager(db)
-	tx, err := db.Begin()
-	if err != nil {
-		t.Fatalf("Failed to begin transaction: %v", err)
-	}
-
-	hostname := "test-server05"
-	machineID := "test-machine-005"
-	timestamp := time.Now()
-
-	// Insert asset
-	err = am.UpsertAsset(tx, hostname, machineID, timestamp, sql.NullBool{}, sql.NullString{}, "", "")
-	if err != nil {
-		t.Fatalf("Failed to insert asset: %v", err)
-	}
-
-	if err := tx.Commit(); err != nil {
-		t.Fatalf("Failed to commit: %v", err)
-	}
-
-	// Get active asset
-	asset, err := am.GetActiveAsset(hostname)
-	if err != nil {
-		t.Errorf("GetActiveAsset() failed: %v", err)
-	}
-
-	if asset.Hostname != hostname {
-		t.Errorf("Expected hostname %s, got %s", hostname, asset.Hostname)
-	}
-
-	if asset.MachineID != machineID {
-		t.Errorf("Expected machine_id %s, got %s", machineID, asset.MachineID)
-	}
-
-	if !asset.IsActive {
-		t.Errorf("Expected asset to be active")
-	}
-}
-
-func TestAssetManager_GetAssetByMachineID(t *testing.T) {
-	db := setupTestDB(t)
-	defer db.Close()
-	defer cleanupTestData(t, db)
-
-	am := NewAssetManager(db)
-	tx, err := db.Begin()
-	if err != nil {
-		t.Fatalf("Failed to begin transaction: %v", err)
-	}
-
-	hostname := "test-server06"
-	machineID := "test-machine-006"
-	timestamp := time.Now()
-
-	// Insert asset
-	err = am.UpsertAsset(tx, hostname, machineID, timestamp, sql.NullBool{}, sql.NullString{}, "", "")
-	if err != nil {
-		t.Fatalf("Failed to insert asset: %v", err)
-	}
-
-	if err := tx.Commit(); err != nil {
-		t.Fatalf("Failed to commit: %v", err)
-	}
-
-	// Get asset by machine_id
-	asset, err := am.GetAssetByMachineID(machineID)
-	if err != nil {
-		t.Errorf("GetAssetByMachineID() failed: %v", err)
-	}
-
-	if asset.Hostname != hostname {
-		t.Errorf("Expected hostname %s, got %s", hostname, asset.Hostname)
-	}
-
-	if asset.MachineID != machineID {
-		t.Errorf("Expected machine_id %s, got %s", machineID, asset.MachineID)
-	}
-}
-
-func TestAssetManager_DeactivateAssetsByMachineID(t *testing.T) {
-	db := setupTestDB(t)
-	defer db.Close()
-	defer cleanupTestData(t, db)
-
-	am := NewAssetManager(db)
 	tx, err := db.Begin()
 	if err != nil {
 		t.Fatalf("Failed to begin transaction: %v", err)
@@ -350,7 +246,7 @@ func TestAssetManager_DeactivateAssetsByMachineID(t *testing.T) {
 	timestamp := time.Now()
 
 	// 1. Insert first asset (Host1, ID)
-	err = am.UpsertAsset(tx, hostname1, machineID, timestamp.Add(-1*time.Hour), sql.NullBool{}, sql.NullString{}, "", "")
+	err = UpsertAsset(tx, hostname1, machineID, timestamp.Add(-1*time.Hour), nil)
 	if err != nil {
 		t.Fatalf("Failed to insert asset 1: %v", err)
 	}
@@ -367,7 +263,7 @@ func TestAssetManager_DeactivateAssetsByMachineID(t *testing.T) {
 
 	// 2. Insert second asset with SAME ID but DIFFERENT Hostname (Host2, ID)
 	// This should deactivate the previous asset with the same machineID
-	err = am.UpsertAsset(tx, hostname2, machineID, timestamp, sql.NullBool{}, sql.NullString{}, "", "")
+	err = UpsertAsset(tx, hostname2, machineID, timestamp, nil)
 	if err != nil {
 		t.Fatalf("Failed to insert asset 2: %v", err)
 	}
@@ -394,7 +290,7 @@ func TestAssetManager_DeactivateAssetsByMachineID(t *testing.T) {
 	// 3. Insert third asset with DIFFERENT ID but SAME Hostname (Host2, ID2)
 	// This should deactivate the previous asset with the same hostname (Host2, ID)
 	machineID2 := "test-machine-unique-id-2"
-	err = am.UpsertAsset(tx, hostname2, machineID2, timestamp, sql.NullBool{}, sql.NullString{}, "", "")
+	err = UpsertAsset(tx, hostname2, machineID2, timestamp, nil)
 	if err != nil {
 		t.Fatalf("Failed to insert asset 3: %v", err)
 	}
@@ -415,5 +311,43 @@ func TestAssetManager_DeactivateAssetsByMachineID(t *testing.T) {
 	}
 	if !isActive {
 		t.Errorf("Expected asset 3 (Host2, ID2) to be active")
+	}
+}
+
+func TestUpsertAsset_TransactionKeepsExecutionReport(t *testing.T) {
+	db := testdb.Open(t)
+	defer db.Close()
+	defer cleanupTestData(t, db)
+
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatalf("Failed to begin transaction: %v", err)
+	}
+	defer tx.Rollback()
+
+	hostname, machineID := "test-server07", "test-machine-007"
+	report := &AssetReport{
+		NeedsRestarting:  sql.NullBool{Bool: true, Valid: true},
+		RestartingReason: sql.NullString{String: "kernel", Valid: true},
+		OS:               "AlmaLinux 9.4",
+		AgentVersion:     "1.9.0",
+	}
+	if err := UpsertAsset(tx, hostname, machineID, time.Now().Add(-time.Minute), report); err != nil {
+		t.Fatalf("execution UpsertAsset() failed: %v", err)
+	}
+	if err := UpsertAsset(tx, hostname, machineID, time.Now(), nil); err != nil {
+		t.Fatalf("transaction UpsertAsset() failed: %v", err)
+	}
+
+	var os, agent, reason string
+	var needsRestarting bool
+	err = tx.QueryRow(`
+		SELECT os, agent_version, needs_restarting, restarting_reason FROM assets
+		WHERE hostname = $1 AND machine_id = $2`, hostname, machineID).Scan(&os, &agent, &needsRestarting, &reason)
+	if err != nil {
+		t.Fatalf("Failed to query asset: %v", err)
+	}
+	if os != report.OS || agent != report.AgentVersion || !needsRestarting || reason != "kernel" {
+		t.Errorf("transaction overwrote the execution report: os=%q agent=%q needs_restarting=%v reason=%q", os, agent, needsRestarting, reason)
 	}
 }

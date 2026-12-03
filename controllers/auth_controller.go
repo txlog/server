@@ -2,20 +2,38 @@ package controllers
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"log/slog"
 	"net/http"
-	"os"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/txlog/server/auth"
 )
 
-func isSecureCookie() bool {
-	return os.Getenv("GIN_MODE") != "debug"
+// loginFailed sends the browser back to the login page, which explains code.
+func loginFailed(c *gin.Context, code string, err error) {
+	slog.Error("Login failed (" + code + "): " + err.Error())
+	c.Redirect(http.StatusSeeOther, "/login?error="+code)
 }
 
-// GetLogin displays the login page
+// signIn starts a session for a user the identity provider vouched for.
+func signIn(c *gin.Context, db *sql.DB, user *auth.User) {
+	if !user.IsActive {
+		slog.Warn("User " + user.Email + " is not active")
+		c.Redirect(http.StatusSeeOther, "/login?error=account_disabled")
+		return
+	}
+	if err := auth.StartSession(c, db, user.ID); err != nil {
+		loginFailed(c, "session_creation_failed", err)
+		return
+	}
+	slog.Info("User " + user.Email + " logged in successfully")
+	c.Redirect(http.StatusSeeOther, "/")
+}
+
+// GetLogin displays the login page.
 func GetLogin(oidcService *auth.OIDCService, ldapService *auth.LDAPService) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.HTML(http.StatusOK, "login.html", gin.H{
@@ -26,7 +44,7 @@ func GetLogin(oidcService *auth.OIDCService, ldapService *auth.LDAPService) gin.
 	}
 }
 
-// PostLogin initiates OIDC authentication flow
+// PostLogin sends the browser to the OIDC provider.
 func PostLogin(oidcService *auth.OIDCService) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		state, err := auth.GenerateState()
@@ -35,173 +53,69 @@ func PostLogin(oidcService *auth.OIDCService) gin.HandlerFunc {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Internal server error"})
 			return
 		}
-
-		// Store state in session/cookie for verification
-		c.SetCookie("oidc_state", state, 300, "/", "", isSecureCookie(), true)
-
-		authURL := oidcService.GetAuthURL(state)
-		c.Redirect(http.StatusSeeOther, authURL)
+		auth.SetCookie(c, "oidc_state", state, 5*time.Minute)
+		c.Redirect(http.StatusSeeOther, oidcService.AuthURL(state))
 	}
 }
 
-// GetCallback handles OIDC callback
-func GetCallback(oidcService *auth.OIDCService) gin.HandlerFunc {
+// GetCallback completes the OIDC sign-in the provider redirected back from.
+func GetCallback(oidcService *auth.OIDCService, db *sql.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		code := c.Query("code")
-		state := c.Query("state")
-
 		if code == "" {
-			slog.Error("Authorization code is missing")
-			c.Redirect(http.StatusSeeOther, "/login?error=auth_failed")
+			loginFailed(c, "auth_failed", errors.New("authorization code is missing"))
 			return
 		}
-
-		// Verify state parameter
 		storedState, err := c.Cookie("oidc_state")
-		if err != nil || storedState != state {
-			slog.Error("State parameter mismatch")
-			c.Redirect(http.StatusSeeOther, "/login?error=invalid_state")
+		if err != nil || storedState != c.Query("state") {
+			loginFailed(c, "invalid_state", errors.New("state parameter mismatch"))
 			return
 		}
+		auth.ClearCookie(c, "oidc_state")
 
-		// Clear state cookie
-		c.SetCookie("oidc_state", "", -1, "/", "", isSecureCookie(), true)
-
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
 		defer cancel()
-
-		// Exchange code for tokens
-		token, err := oidcService.ExchangeCodeForTokens(ctx, code)
+		user, err := oidcService.SignIn(ctx, code)
 		if err != nil {
-			slog.Error("Failed to exchange code for tokens: " + err.Error())
-			c.Redirect(http.StatusSeeOther, "/login?error=token_exchange_failed")
+			loginFailed(c, loginErrorCode(err), err)
 			return
 		}
-
-		// Extract ID token
-		rawIDToken, ok := token.Extra("id_token").(string)
-		if !ok {
-			slog.Error("ID token is missing")
-			c.Redirect(http.StatusSeeOther, "/login?error=id_token_missing")
-			return
-		}
-
-		// Verify ID token
-		idToken, err := oidcService.VerifyIDToken(ctx, rawIDToken)
-		if err != nil {
-			slog.Error("Failed to verify ID token: " + err.Error())
-			c.Redirect(http.StatusSeeOther, "/login?error=id_token_invalid")
-			return
-		}
-
-		// Create or update user
-		user, err := oidcService.CreateOrUpdateUser(ctx, idToken)
-		if err != nil {
-			slog.Error("Failed to create/update user: " + err.Error())
-			c.Redirect(http.StatusSeeOther, "/login?error=user_creation_failed")
-			return
-		}
-
-		if !user.IsActive {
-			slog.Warn("User " + user.Email + " is not active")
-			c.Redirect(http.StatusSeeOther, "/login?error=account_disabled")
-			return
-		}
-
-		// Create user session
-		sessionID, err := oidcService.CreateUserSession(user.ID)
-		if err != nil {
-			slog.Error("Failed to create user session: " + err.Error())
-			c.Redirect(http.StatusSeeOther, "/login?error=session_creation_failed")
-			return
-		}
-
-		// Set session cookie
-		c.SetCookie("session_id", sessionID, 7*24*3600, "/", "", isSecureCookie(), true)
-		slog.Info("User " + user.Email + " logged in successfully")
-		c.Redirect(http.StatusSeeOther, "/")
+		signIn(c, db, user)
 	}
 }
 
-// PostLDAPLogin handles LDAP login with username and password
-func PostLDAPLogin(ldapService *auth.LDAPService) gin.HandlerFunc {
+// PostLDAPLogin signs in with a directory username and password.
+func PostLDAPLogin(ldapService *auth.LDAPService, db *sql.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		username := c.PostForm("username")
-		password := c.PostForm("password")
-
+		username, password := c.PostForm("username"), c.PostForm("password")
 		if username == "" || password == "" {
-			slog.Error("Username or password is empty")
-			c.Redirect(http.StatusSeeOther, "/login?error=invalid_credentials")
+			loginFailed(c, "invalid_credentials", errors.New("username or password is empty"))
 			return
 		}
 
-		// Authenticate with LDAP
 		user, err := ldapService.Authenticate(username, password)
 		if err != nil {
-			slog.Error("LDAP authentication failed: " + err.Error())
-
-			// Categorize the error for better user feedback
-			errorCode := auth.CategorizeAuthError(err)
-			var redirectPath string
-			switch errorCode {
-			case "ldap_config_error":
-				redirectPath = "/login?error=ldap_config_error"
-			case "ldap_connection_error":
-				redirectPath = "/login?error=ldap_connection_error"
-			case "ldap_bind_error":
-				redirectPath = "/login?error=ldap_bind_error"
-			case "invalid_credentials", "user_not_found":
-				redirectPath = "/login?error=invalid_credentials"
-			case "unauthorized_group":
-				redirectPath = "/login?error=unauthorized_group"
-			default:
-				redirectPath = "/login?error=auth_failed"
-			}
-			c.Redirect(http.StatusSeeOther, redirectPath)
+			loginFailed(c, loginErrorCode(err), err)
 			return
 		}
-
-		if !user.IsActive {
-			slog.Warn("User " + user.Email + " is not active")
-			c.Redirect(http.StatusSeeOther, "/login?error=account_disabled")
-			return
-		}
-
-		// Create user session
-		sessionID, err := ldapService.CreateUserSession(user.ID)
-		if err != nil {
-			slog.Error("Failed to create user session: " + err.Error())
-			c.Redirect(http.StatusSeeOther, "/login?error=session_creation_failed")
-			return
-		}
-
-		// Set session cookie
-		c.SetCookie("session_id", sessionID, 7*24*3600, "/", "", isSecureCookie(), true)
-		slog.Info("User " + user.Email + " logged in successfully via LDAP")
-		c.Redirect(http.StatusSeeOther, "/")
+		signIn(c, db, user)
 	}
 }
 
-// PostLogout logs out the user
-func PostLogout(oidcService *auth.OIDCService, ldapService *auth.LDAPService) gin.HandlerFunc {
+// loginErrorCode names the reason a sign-in failed for the login page.
+func loginErrorCode(err error) string {
+	if le, ok := errors.AsType[*auth.LoginError](err); ok {
+		return le.Code
+	}
+	return "auth_failed"
+}
+
+// PostLogout ends the session.
+func PostLogout(db *sql.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		sessionID, err := c.Cookie("session_id")
-		if err == nil && sessionID != "" {
-			// Try to invalidate session using whichever service is available
-			if oidcService != nil {
-				if err := oidcService.InvalidateUserSession(sessionID); err != nil {
-					slog.Error("Failed to invalidate user session: " + err.Error())
-				}
-			} else if ldapService != nil {
-				if err := ldapService.InvalidateUserSession(sessionID); err != nil {
-					slog.Error("Failed to invalidate user session: " + err.Error())
-				}
-			}
+		if err := auth.EndSession(c, db); err != nil {
+			slog.Error("Failed to invalidate user session: " + err.Error())
 		}
-
-		// Clear session cookie
-		c.SetCookie("session_id", "", -1, "/", "", isSecureCookie(), true)
-
 		c.Redirect(http.StatusSeeOther, "/")
 	}
 }

@@ -9,23 +9,9 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	_ "github.com/lib/pq"
+	"github.com/txlog/server/internal/testdb"
 	"github.com/txlog/server/models"
 )
-
-func setupTransactionsTestDB(t *testing.T) *sql.DB {
-	connStr := "host=localhost port=5432 user=postgres password=postgres dbname=txlog_test sslmode=disable"
-	db, err := sql.Open("postgres", connStr)
-	if err != nil {
-		t.Skip("Skipping test: PostgreSQL not available")
-	}
-
-	if err := db.Ping(); err != nil {
-		t.Skip("Skipping test: Cannot connect to PostgreSQL")
-	}
-
-	return db
-}
 
 func cleanupTransactionsTestData(t *testing.T, db *sql.DB) {
 	_, err := db.Exec("DELETE FROM transaction_items WHERE machine_id LIKE 'tx-test-%'")
@@ -39,7 +25,7 @@ func cleanupTransactionsTestData(t *testing.T, db *sql.DB) {
 }
 
 func TestGetTransactionIDs_InvalidRawData(t *testing.T) {
-	db := setupTransactionsTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 
 	gin.SetMode(gin.TestMode)
@@ -60,7 +46,7 @@ func TestGetTransactionIDs_InvalidRawData(t *testing.T) {
 }
 
 func TestGetTransactionIDs_InvalidJSON(t *testing.T) {
-	db := setupTransactionsTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 
 	gin.SetMode(gin.TestMode)
@@ -78,7 +64,7 @@ func TestGetTransactionIDs_InvalidJSON(t *testing.T) {
 }
 
 func TestGetTransactionIDs_EmptyResult(t *testing.T) {
-	db := setupTransactionsTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 
 	gin.SetMode(gin.TestMode)
@@ -112,7 +98,7 @@ func TestGetTransactionIDs_EmptyResult(t *testing.T) {
 }
 
 func TestGetTransactionIDs_ReturnsIDs(t *testing.T) {
-	db := setupTransactionsTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 	defer cleanupTransactionsTestData(t, db)
 
@@ -172,7 +158,7 @@ func TestGetTransactionIDs_ReturnsIDs(t *testing.T) {
 // the epoch as end time (sent while dnf was still running it) is left out, so
 // the agent sends it again.
 func TestGetTransactionIDs_SkipsIncomplete(t *testing.T) {
-	db := setupTransactionsTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 	defer cleanupTransactionsTestData(t, db)
 
@@ -206,7 +192,7 @@ func TestGetTransactionIDs_SkipsIncomplete(t *testing.T) {
 }
 
 func TestGetTransactionIDs_QueryParams(t *testing.T) {
-	db := setupTransactionsTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 	defer cleanupTransactionsTestData(t, db)
 
@@ -245,7 +231,7 @@ func TestGetTransactionIDs_QueryParams(t *testing.T) {
 }
 
 func TestGetTransactionIDs_FiltersCorrectly(t *testing.T) {
-	db := setupTransactionsTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 	defer cleanupTransactionsTestData(t, db)
 
@@ -324,7 +310,7 @@ func cleanupPostTransactionsTestData(t *testing.T, db *sql.DB) {
 }
 
 func TestPostTransactions_InvalidRawData(t *testing.T) {
-	db := setupTransactionsTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 
 	gin.SetMode(gin.TestMode)
@@ -343,7 +329,7 @@ func TestPostTransactions_InvalidRawData(t *testing.T) {
 }
 
 func TestPostTransactions_InvalidJSON(t *testing.T) {
-	db := setupTransactionsTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 
 	gin.SetMode(gin.TestMode)
@@ -361,7 +347,7 @@ func TestPostTransactions_InvalidJSON(t *testing.T) {
 }
 
 func TestPostTransactions_CreatesTransaction(t *testing.T) {
-	db := setupTransactionsTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 	defer cleanupPostTransactionsTestData(t, db)
 
@@ -428,7 +414,7 @@ func TestPostTransactions_CreatesTransaction(t *testing.T) {
 }
 
 func TestPostTransactions_DuplicateTransaction(t *testing.T) {
-	db := setupTransactionsTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 	defer cleanupPostTransactionsTestData(t, db)
 
@@ -485,7 +471,7 @@ func TestPostTransactions_DuplicateTransaction(t *testing.T) {
 }
 
 func TestPostTransactions_WithMultipleItems(t *testing.T) {
-	db := setupTransactionsTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 	defer cleanupPostTransactionsTestData(t, db)
 
@@ -542,7 +528,7 @@ func TestPostTransactions_WithMultipleItems(t *testing.T) {
 // rewritten instead of appended to, so a re-send repairs rows an older agent
 // recorded with different parsing.
 func TestPostTransactions_ReplaceOverwritesItems(t *testing.T) {
-	db := setupTransactionsTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 	defer cleanupPostTransactionsTestData(t, db)
 

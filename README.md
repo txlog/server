@@ -212,7 +212,6 @@ OIDC_ISSUER_URL=https://id.example.com
 OIDC_CLIENT_ID=your_oidc_client_id
 OIDC_CLIENT_SECRET=your_oidc_client_secret
 OIDC_REDIRECT_URL=https://txlog.example.com/auth/callback
-OIDC_SKIP_TLS_VERIFY=false
 
 # LDAP Authentication (Optional)
 LDAP_HOST=ldap.example.com
@@ -262,8 +261,6 @@ Txlog Server supports three authentication modes:
 - **LDAP_HOST** (Required): LDAP server hostname
 - **LDAP_PORT**: LDAP server port (default: 389 for LDAP, 636 for LDAPS)
 - **LDAP_USE_TLS**: Enable TLS connection (default: false)
-- **LDAP_SKIP_TLS_VERIFY**: Skip TLS certificate verification for self-signed
-  certificates (default: false)
 - **LDAP_BIND_DN** (Optional): Distinguished Name for service account bind
   - **Not required** if your LDAP allows anonymous searches
   - **Recommended** for Active Directory and restricted LDAP servers

@@ -10,14 +10,14 @@
         Assets
         {{ if eq .restart "true" }}that need to be restarted{{ end }}
         {{ if and (eq .restart "true") (eq .inactive "true") }} and{{ end }}
-        {{ if eq .inactive "true" }} without data in the last 15 days{{ end }}
+        {{ if eq .inactive "true" }} without data in the last {{ staleDays }} days{{ end }}
         containing <kbd class="bg-kumo-tint border border-kumo-line text-kumo-default text-xs font-mono px-2 py-1 rounded-md">{{ .search
           }}</kbd>
         {{ else }}
         Registered assets
         {{ if eq .restart "true" }}that need to be restarted{{ end }}
         {{ if and (eq .restart "true") (eq .inactive "true") }} and{{ end }}
-        {{ if eq .inactive "true" }} without data in the last 15 days{{ end }}
+        {{ if eq .inactive "true" }} without data in the last {{ staleDays }} days{{ end }}
         {{ end }}
       </h3>
       <div class="flex items-center gap-2 flex-wrap">
@@ -49,7 +49,7 @@
             <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 256 256" class="text-kumo-subtle peer-checked:text-kumo-danger"><rect width="256" height="256" fill="none"/><line x1="128" y1="48" x2="128" y2="128" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="16"/><path d="M176,54.2a88,88,0,1,1-96,0" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="16"/></svg>
           </label>
           <div class="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 hidden group-hover:block bg-kumo-control border border-kumo-line text-kumo-default text-xs px-2 py-1 rounded-lg whitespace-nowrap z-10 shadow-lg">
-            Show only inactive assets (15+ days)</div>
+            Show only inactive assets ({{ staleDays }}+ days)</div>
         </div>
         <button data-kumo-component="Button" onclick="search()"
           class="group flex shrink-0 items-center justify-center font-medium select-none border-0 shadow-xs focus:outline-none focus-visible:ring-2 cursor-pointer disabled:cursor-not-allowed disabled:text-kumo-subtle size-9 gap-1.5 rounded-lg p-0 text-base relative overflow-hidden bg-(--kumo-button-emphasis-bg) !text-white ring ring-(--kumo-button-emphasis-ring) focus:ring-(--kumo-button-emphasis-ring) focus-visible:ring-(--kumo-button-emphasis-ring) active:ring-(--kumo-button-emphasis-ring) disabled:opacity-50"
@@ -97,8 +97,8 @@
             </td>
             <td>
               <div class="flex items-center gap-2">
-                <span class="{{ timeStatusClass .ExecutedAt }}"></span>
-                <span class="text-kumo-subtle">{{ formatDateTime .ExecutedAt }}</span>
+                <span class="{{ timeStatusClass .LastSeen }}"></span>
+                <span class="text-kumo-subtle">{{ formatDateTime .LastSeen }}</span>
               </div>
             </td>
             <td>
@@ -116,30 +116,7 @@
         Showing <span class="tabular-nums font-medium text-kumo-default">{{ add $.offset 1 }}-{{ min (add $.offset $.limit) $.totalRecords }}</span> of <span class="tabular-nums font-medium text-kumo-default">{{ .totalRecords }}</span>
       </div>
       <div class="grow flex flex-col sm:items-end">
-        <nav aria-label="Pagination">
-          <div class="relative w-full sm:w-auto cursor-text border-0 bg-kumo-control text-kumo-default ring-kumo-line h-9 rounded-lg text-base flex items-center px-0">
-            <a aria-label="First page" href="?page=1"
-              class="group flex w-max shrink-0 items-center font-medium select-none shadow-xs h-9 gap-1.5 px-3 text-base bg-kumo-base !text-kumo-default not-disabled:hover:bg-kumo-tint ring-kumo-line relative h-full! rounded-l-lg ring-0 border border-kumo-line hover:z-1 {{ if eq $.page 1 }}opacity-50 pointer-events-none bg-kumo-overlay{{ end }}">
-              {{ template "icon-caret-double-left" "w-4 h-4" }}
-            </a>
-            <a aria-label="Previous page" href="?page={{ .page | add -1 }}"
-              class="group flex w-max shrink-0 items-center font-medium select-none shadow-xs h-9 gap-1.5 px-3 text-base bg-kumo-base !text-kumo-default not-disabled:hover:bg-kumo-tint ring-kumo-line relative h-full! rounded-none ring-0 border border-kumo-line border-l-0 hover:z-1 {{ if eq $.page 1 }}opacity-50 pointer-events-none bg-kumo-overlay{{ end }}">
-              {{ template "icon-caret-left" "w-4 h-4" }}
-            </a>
-            <input aria-label="Page number" type="text"
-              value="{{ .page }}"
-              onkeydown="if(event.key==='Enter') window.location.href='?page='+this.value"
-              class="text-kumo-default ring-kumo-line outline-none h-9 min-w-0 grow items-center rounded-none bg-transparent px-3 relative ring-0 border border-kumo-line border-l-0 hover:z-1 text-center" style="width:50px" />
-            <a aria-label="Next page" href="?page={{ .page | add 1 }}"
-              class="group flex w-max shrink-0 items-center font-medium select-none shadow-xs h-9 gap-1.5 px-3 text-base bg-kumo-base !text-kumo-default not-disabled:hover:bg-kumo-tint ring-kumo-line relative h-full! rounded-none ring-0 border border-kumo-line border-l-0 hover:z-1 {{ if eq $.page $.totalPages }}opacity-50 pointer-events-none bg-kumo-overlay{{ end }}">
-              {{ template "icon-caret-right" "w-4 h-4" }}
-            </a>
-            <a aria-label="Last page" href="?page={{ .totalPages }}"
-              class="group flex w-max shrink-0 items-center font-medium select-none shadow-xs h-9 gap-1.5 px-3 text-base bg-kumo-base !text-kumo-default not-disabled:hover:bg-kumo-tint ring-kumo-line relative h-full! rounded-r-lg ring-0 border border-kumo-line border-l-0 hover:z-1 {{ if eq $.page $.totalPages }}opacity-50 pointer-events-none bg-kumo-overlay{{ end }}">
-              {{ template "icon-caret-double-right" "w-4 h-4" }}
-            </a>
-          </div>
-        </nav>
+        {{ template "pagination" $ }}
       </div>
     </div>
     {{ end }}

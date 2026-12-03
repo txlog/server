@@ -380,7 +380,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "Minimum severity filter (low, medium, high)",
+                        "description": "Severity to keep (low, medium, high); all when omitted",
                         "name": "severity",
                         "in": "query"
                     }
@@ -815,9 +815,6 @@ const docTemplate = `{
         },
         "models.Execution": {
             "type": "object",
-            "required": [
-                "execution_id"
-            ],
             "properties": {
                 "agent_version": {
                     "type": "string"
@@ -863,16 +860,10 @@ const docTemplate = `{
                 "name"
             ],
             "properties": {
-                "arch": {
-                    "type": "string"
-                },
                 "name": {
                     "type": "string"
                 },
                 "release": {
-                    "type": "string"
-                },
-                "repo": {
                     "type": "string"
                 },
                 "version": {
@@ -898,26 +889,11 @@ const docTemplate = `{
                 "comment": {
                     "type": "string"
                 },
-                "critical_vulns_fixed": {
-                    "type": "integer"
-                },
-                "critical_vulns_introduced": {
-                    "type": "integer"
-                },
                 "end_time": {
                     "type": "string"
                 },
-                "high_vulns_fixed": {
-                    "type": "integer"
-                },
-                "high_vulns_introduced": {
-                    "type": "integer"
-                },
                 "hostname": {
                     "type": "string"
-                },
-                "is_security_patch": {
-                    "type": "boolean"
                 },
                 "items": {
                     "type": "array",
@@ -925,32 +901,14 @@ const docTemplate = `{
                         "$ref": "#/definitions/models.TransactionItem"
                     }
                 },
-                "low_vulns_fixed": {
-                    "type": "integer"
-                },
-                "low_vulns_introduced": {
-                    "type": "integer"
-                },
                 "machine_id": {
                     "type": "string"
-                },
-                "max_severity_fixed": {
-                    "type": "string"
-                },
-                "medium_vulns_fixed": {
-                    "type": "integer"
-                },
-                "medium_vulns_introduced": {
-                    "type": "integer"
                 },
                 "release_version": {
                     "type": "string"
                 },
                 "return_code": {
                     "type": "string"
-                },
-                "risk_score_mitigated": {
-                    "type": "number"
                 },
                 "scriptlet_output": {
                     "type": "string"
@@ -960,9 +918,6 @@ const docTemplate = `{
                 },
                 "user": {
                     "type": "string"
-                },
-                "vulnerable_packages_updated": {
-                    "type": "integer"
                 },
                 "vulns_fixed": {
                     "type": "integer"

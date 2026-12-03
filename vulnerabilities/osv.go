@@ -1,75 +1,69 @@
-package util
+package vulnerabilities
 
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"math"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 )
 
-type OSVQueryBatch struct {
-	Queries []OSVQuery `json:"queries"`
+type osvQueryBatch struct {
+	Queries []osvQuery `json:"queries"`
 }
 
-type OSVQuery struct {
-	Package OSVPackage `json:"package"`
+type osvQuery struct {
+	Package osvPackage `json:"package"`
 	Version string     `json:"version"`
 }
 
-type OSVPackage struct {
+type osvPackage struct {
 	Name      string `json:"name"`
 	Ecosystem string `json:"ecosystem,omitempty"`
 }
 
-type OSVBatchResponse struct {
-	Results []OSVResult `json:"results"`
+type osvBatchResponse struct {
+	Results []osvResult `json:"results"`
 }
 
-type OSVResult struct {
-	Vulns []OSVVuln `json:"vulns,omitempty"`
+type osvResult struct {
+	Vulns []osvVuln `json:"vulns,omitempty"`
 }
 
-type OSVAffected struct {
-	Package OSVPackage `json:"package,omitempty"`
-}
-
-// OSVSeverity represents a CVSS severity entry from the OSV API.
-type OSVSeverity struct {
+// osvSeverity represents a CVSS severity entry from the OSV API.
+type osvSeverity struct {
 	Type  string `json:"type"`
 	Score string `json:"score"` // CVSS vector string, e.g. "CVSS:3.1/AV:N/AC:L/..."
 }
 
-// OSVDatabaseSpecific holds distribution-specific fields (e.g. AlmaLinux, Rocky).
-type OSVDatabaseSpecific struct {
+// osvDatabaseSpecific holds distribution-specific fields (e.g. AlmaLinux, Rocky).
+type osvDatabaseSpecific struct {
 	Severity string `json:"severity,omitempty"` // e.g. "Important", "Critical"
 }
 
-type OSVVuln struct {
+type osvVuln struct {
 	ID               string              `json:"id"`
 	Summary          string              `json:"summary,omitempty"`
 	Details          string              `json:"details,omitempty"`
 	ModifiedAt       time.Time           `json:"modified,omitempty"`
 	Published        time.Time           `json:"published,omitempty"`
 	Upstream         []string            `json:"upstream,omitempty"` // e.g. the CVEs an ALSA/RLSA/RHSA advisory covers
-	Affected         []OSVAffected       `json:"affected,omitempty"`
-	Severity         []OSVSeverity       `json:"severity,omitempty"`
-	DatabaseSpecific OSVDatabaseSpecific `json:"database_specific,omitempty"`
+	Severity         []osvSeverity       `json:"severity,omitempty"`
+	DatabaseSpecific osvDatabaseSpecific `json:"database_specific,omitempty"`
 }
 
-// ExtractSeverityAndScore determines the severity label and numeric CVSS score
+// severityAndScore determines the severity label and numeric CVSS score
 // from structured OSV data, falling back to text matching as a last resort.
-func (v *OSVVuln) ExtractSeverityAndScore() (severity string, cvssScore float64) {
-	// 1. Try to extract CVSS numeric score from severity[] vector
+func (v *osvVuln) severityAndScore() (severity string, cvssScore float64) {
 	for _, s := range v.Severity {
 		if strings.HasPrefix(s.Score, "CVSS:3") {
 			cvssScore = max(cvssScore, parseCVSSScore(s.Score))
 		}
 	}
 
-	// 2. Try database_specific.severity (used by AlmaLinux, Rocky, etc.)
+	// AlmaLinux and Rocky Linux grade advisories in database_specific.
 	if v.DatabaseSpecific.Severity != "" {
 		dbSev := strings.ToUpper(v.DatabaseSpecific.Severity)
 		switch dbSev {
@@ -84,7 +78,6 @@ func (v *OSVVuln) ExtractSeverityAndScore() (severity string, cvssScore float64)
 		}
 	}
 
-	// 3. Infer severity from CVSS score if not set by database_specific
 	if severity == "" && cvssScore > 0 {
 		switch {
 		case cvssScore >= 9.0:
@@ -98,7 +91,6 @@ func (v *OSVVuln) ExtractSeverityAndScore() (severity string, cvssScore float64)
 		}
 	}
 
-	// 4. Fallback: infer from summary/details text
 	if severity == "" {
 		summaryUpper := strings.ToUpper(v.Summary)
 		detailsUpper := strings.ToUpper(v.Details)
@@ -132,12 +124,10 @@ func (v *OSVVuln) ExtractSeverityAndScore() (severity string, cvssScore float64)
 	return severity, cvssScore
 }
 
-// parseCVSSScore extracts the base score from a CVSS 3.x vector string.
-// It computes a rough estimate based on the vector components.
-// For a more accurate score, a dedicated CVSS library should be used.
+// parseCVSSScore approximates the CVSS 3.x base score of a vector such as
+// CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H. It ignores that a changed
+// scope raises the weight of PR:L and PR:H.
 func parseCVSSScore(vector string) float64 {
-	// Quick extraction: look for known base metric values and compute approximate score
-	// The vector format is: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H
 	parts := strings.Split(vector, "/")
 	if len(parts) < 2 {
 		return 0
@@ -151,7 +141,6 @@ func parseCVSSScore(vector string) float64 {
 		}
 	}
 
-	// Approximate CVSS 3.x base score calculation
 	av := map[string]float64{"N": 0.85, "A": 0.62, "L": 0.55, "P": 0.20}
 	ac := map[string]float64{"L": 0.77, "H": 0.44}
 	pr := map[string]float64{"N": 0.85, "L": 0.62, "H": 0.27}
@@ -172,10 +161,8 @@ func parseCVSSScore(vector string) float64 {
 		return 0
 	}
 
-	// Exploitability
 	exploitability := 8.22 * avVal * acVal * prVal * uiVal
 
-	// Impact depends on Scope
 	var impact float64
 	if metrics["S"] == "C" {
 		impact = 7.52*(iss-0.029) - 3.25*math.Pow(iss-0.02, 15)
@@ -194,35 +181,11 @@ func parseCVSSScore(vector string) float64 {
 		score = math.Min(impact+exploitability, 10.0)
 	}
 
-	// Round up to nearest 0.1
-	score = math.Ceil(score*10) / 10
-
-	// Clamp
-	if score > 10.0 {
-		score = 10.0
-	}
-
-	return score
+	return math.Ceil(score*10) / 10
 }
 
-// ParseCVSSScoreFromString tries to parse a CVSS score from a full CVSS vector or a plain number.
-func ParseCVSSScoreFromString(s string) float64 {
-	if strings.HasPrefix(s, "CVSS:3") {
-		return parseCVSSScore(s)
-	}
-	v, err := strconv.ParseFloat(s, 64)
-	if err != nil {
-		return 0
-	}
-	return v
-}
-
-func FetchOSVVulnerabilitiesBatch(queries []OSVQuery) (*OSVBatchResponse, error) {
-	if len(queries) == 0 {
-		return &OSVBatchResponse{}, nil
-	}
-
-	batchPayload := OSVQueryBatch{Queries: queries}
+func fetchOSVBatch(queries []osvQuery) (*osvBatchResponse, error) {
+	batchPayload := osvQueryBatch{Queries: queries}
 	jsonData, err := json.Marshal(batchPayload)
 	if err != nil {
 		return nil, err
@@ -241,7 +204,11 @@ func FetchOSVVulnerabilitiesBatch(queries []OSVQuery) (*OSVBatchResponse, error)
 	}
 	defer resp.Body.Close()
 
-	var batchResp OSVBatchResponse
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("OSV querybatch returned %s", resp.Status)
+	}
+
+	var batchResp osvBatchResponse
 	err = json.NewDecoder(resp.Body).Decode(&batchResp)
 	if err != nil {
 		return nil, err
@@ -250,7 +217,7 @@ func FetchOSVVulnerabilitiesBatch(queries []OSVQuery) (*OSVBatchResponse, error)
 	return &batchResp, nil
 }
 
-func FetchOSVVulnerabilityDetails(id string) (*OSVVuln, error) {
+func fetchOSVVuln(id string) (*osvVuln, error) {
 	url := "https://api.osv.dev/v1/vulns/" + id
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
@@ -265,10 +232,10 @@ func FetchOSVVulnerabilityDetails(id string) (*OSVVuln, error) {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, nil // Might be unfound or error
+		return nil, fmt.Errorf("OSV returned %s for %s", resp.Status, id)
 	}
 
-	var vuln OSVVuln
+	var vuln osvVuln
 	err = json.NewDecoder(resp.Body).Decode(&vuln)
 	if err != nil {
 		return nil, err

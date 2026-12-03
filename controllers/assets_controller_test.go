@@ -4,28 +4,16 @@ import (
 	"database/sql"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	_ "github.com/lib/pq"
+	"github.com/txlog/server/internal/testdb"
 	"github.com/txlog/server/models"
 	"github.com/txlog/server/util"
 )
-
-func setupAssetsTestDB(t *testing.T) *sql.DB {
-	connStr := "host=localhost port=5432 user=postgres password=postgres dbname=txlog_test sslmode=disable"
-	db, err := sql.Open("postgres", connStr)
-	if err != nil {
-		t.Skip("Skipping test: PostgreSQL not available")
-	}
-
-	if err := db.Ping(); err != nil {
-		t.Skip("Skipping test: Cannot connect to PostgreSQL")
-	}
-
-	return db
-}
 
 func cleanupAssetsControllerTestData(t *testing.T, db *sql.DB) {
 	_, err := db.Exec("DELETE FROM executions WHERE hostname LIKE 'assets-ctrl-test-%'")
@@ -66,12 +54,11 @@ func createTestAssetWithData(t *testing.T, db *sql.DB, hostname, machineID, os s
 	}
 
 	// Insert asset with needs_restarting information
-	am := models.NewAssetManager(db)
 	var needsRestartingNull sql.NullBool
 	if needsRestart {
 		needsRestartingNull = sql.NullBool{Bool: needsRestart, Valid: true}
 	}
-	err = am.UpsertAsset(tx, hostname, machineID, lastSeen, needsRestartingNull, sql.NullString{}, "", "")
+	err = models.UpsertAsset(tx, hostname, machineID, lastSeen, &models.AssetReport{NeedsRestarting: needsRestartingNull, OS: os, AgentVersion: "1.0.0"})
 	if err != nil {
 		t.Fatalf("Failed to insert asset: %v", err)
 	}
@@ -82,7 +69,7 @@ func createTestAssetWithData(t *testing.T, db *sql.DB, hostname, machineID, os s
 }
 
 func TestGetAssetsIndex_NoFilters(t *testing.T) {
-	db := setupAssetsTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 	defer cleanupAssetsControllerTestData(t, db)
 
@@ -112,7 +99,7 @@ func TestGetAssetsIndex_NoFilters(t *testing.T) {
 }
 
 func TestGetAssetsIndex_SearchByHostname(t *testing.T) {
-	db := setupAssetsTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 	defer cleanupAssetsControllerTestData(t, db)
 
@@ -136,7 +123,7 @@ func TestGetAssetsIndex_SearchByHostname(t *testing.T) {
 }
 
 func TestGetAssetsIndex_SearchByMachineID(t *testing.T) {
-	db := setupAssetsTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 	defer cleanupAssetsControllerTestData(t, db)
 
@@ -160,7 +147,7 @@ func TestGetAssetsIndex_SearchByMachineID(t *testing.T) {
 }
 
 func TestGetAssetsIndex_RestartFilter(t *testing.T) {
-	db := setupAssetsTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 	defer cleanupAssetsControllerTestData(t, db)
 
@@ -184,7 +171,7 @@ func TestGetAssetsIndex_RestartFilter(t *testing.T) {
 }
 
 func TestGetAssetsIndex_InactiveFilter(t *testing.T) {
-	db := setupAssetsTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 	defer cleanupAssetsControllerTestData(t, db)
 
@@ -210,7 +197,7 @@ func TestGetAssetsIndex_InactiveFilter(t *testing.T) {
 }
 
 func TestGetAssetsIndex_Pagination(t *testing.T) {
-	db := setupAssetsTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 	defer cleanupAssetsControllerTestData(t, db)
 
@@ -223,17 +210,20 @@ func TestGetAssetsIndex_Pagination(t *testing.T) {
 	router.LoadHTMLGlob("../templates/*.html")
 	router.GET("/assets", GetAssetsIndex(db))
 
-	req, _ := http.NewRequest("GET", "/assets?page=2", nil)
+	req, _ := http.NewRequest("GET", "/assets?search=assets-ctrl-test-page01", nil)
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 
 	if w.Code != http.StatusOK {
-		t.Errorf("Expected status 200, got %d", w.Code)
+		t.Fatalf("Expected status 200, got %d", w.Code)
+	}
+	if next := `href="?page=2&amp;search=assets-ctrl-test-page01"`; !strings.Contains(w.Body.String(), next) {
+		t.Errorf("Pagination drops the search: no %s in the page", next)
 	}
 }
 
 func TestDeleteMachineID_Success(t *testing.T) {
-	db := setupAssetsTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 	defer cleanupAssetsControllerTestData(t, db)
 
@@ -265,28 +255,8 @@ func TestDeleteMachineID_Success(t *testing.T) {
 	}
 }
 
-func TestDeleteMachineID_EmptyMachineID(t *testing.T) {
-	db := setupAssetsTestDB(t)
-	defer db.Close()
-
-	gin.SetMode(gin.TestMode)
-	router := gin.New()
-	router.SetFuncMap(util.TemplateFuncMap())
-	router.LoadHTMLGlob("../templates/*.html")
-	router.DELETE("/assets/:machine_id", DeleteMachineID(db))
-
-	req, _ := http.NewRequest("DELETE", "/assets/", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-
-	// Should result in 404 since route won't match
-	if w.Code == http.StatusOK {
-		t.Error("Expected non-OK status for empty machine_id")
-	}
-}
-
 func TestGetMachineID_Success(t *testing.T) {
-	db := setupAssetsTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 	defer cleanupAssetsControllerTestData(t, db)
 
@@ -310,7 +280,7 @@ func TestGetMachineID_Success(t *testing.T) {
 }
 
 func TestGetMachineID_NotFound(t *testing.T) {
-	db := setupAssetsTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 
 	gin.SetMode(gin.TestMode)
@@ -323,13 +293,13 @@ func TestGetMachineID_NotFound(t *testing.T) {
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 
-	if w.Code != http.StatusInternalServerError && w.Code != http.StatusNotFound {
-		t.Errorf("Expected error status for non-existent machine_id, got %d", w.Code)
+	if w.Code != http.StatusNotFound {
+		t.Errorf("Expected status 404 for an unknown machine_id, got %d", w.Code)
 	}
 }
 
 func TestGetMachineID_WithMultipleAssetsSameHostname(t *testing.T) {
-	db := setupAssetsTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 	defer cleanupAssetsControllerTestData(t, db)
 
@@ -362,7 +332,7 @@ func TestGetMachineID_WithMultipleAssetsSameHostname(t *testing.T) {
 }
 
 func TestDeleteMachineID_Isolation(t *testing.T) {
-	db := setupAssetsTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 	defer cleanupAssetsControllerTestData(t, db)
 

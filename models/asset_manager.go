@@ -1,251 +1,113 @@
 package models
 
 import (
+	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 )
 
-type AssetManager struct {
-	db *sql.DB
+// StaleAsset is the condition on assets that holds for an asset that has not
+// reported for 15 days.
+var StaleAsset = fmt.Sprintf("last_seen < NOW() - make_interval(days => %d)", StaleAfterDays)
+
+// StaleAfterDays is how long an asset may stay silent before it counts as
+// inactive.
+const StaleAfterDays = 15
+
+// AssetReport is what an execution reports about the machine besides being
+// alive.
+type AssetReport struct {
+	NeedsRestarting  sql.NullBool
+	RestartingReason sql.NullString
+	OS               string
+	AgentVersion     string
 }
 
-func NewAssetManager(db *sql.DB) *AssetManager {
-	return &AssetManager{db: db}
-}
-
-func (am *AssetManager) UpsertAsset(tx *sql.Tx, hostname string, machineID string, timestamp time.Time, needsRestarting sql.NullBool, restartingReason sql.NullString, os string, agentVersion string) error {
-	var existingAssetID int
-	var existingIsActive bool
-
+// UpsertAsset records that hostname/machineID was seen at seenAt, making it
+// the active asset for both. report updates what the machine last reported;
+// nil keeps what is stored.
+func UpsertAsset(tx *sql.Tx, hostname, machineID string, seenAt time.Time, report *AssetReport) error {
+	var assetID int
+	var isActive bool
 	err := tx.QueryRow(`
-		SELECT asset_id, is_active
-		FROM assets
+		SELECT asset_id, is_active FROM assets
 		WHERE hostname = $1 AND machine_id = $2
-	`, hostname, machineID).Scan(&existingAssetID, &existingIsActive)
+	`, hostname, machineID).Scan(&assetID, &isActive)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	exists := err == nil
 
-	if errors.Is(err, sql.ErrNoRows) {
-		err = am.deactivateAssetsByMachineID(tx, machineID)
+	if !exists || !isActive {
+		_, err := tx.Exec(`
+			UPDATE assets
+			SET is_active = FALSE, deactivated_at = CURRENT_TIMESTAMP
+			WHERE (machine_id = $1 OR hostname = $2) AND is_active = TRUE
+		`, machineID, hostname)
 		if err != nil {
 			return err
 		}
+	}
 
-		err = am.deactivateAssetsByHostname(tx, hostname)
-		if err != nil {
-			return err
+	if !exists {
+		if report == nil {
+			report = &AssetReport{}
 		}
-
-		// Try INSERT with agent_version, fallback without if column doesn't exist
-		// Savepoint errors are ignored on purpose: they are transaction
-		// bookkeeping, and a failure surfaces on the statement that follows.
-		_, _ = tx.Exec("SAVEPOINT upsert_agent_version")
 		_, err = tx.Exec(`
 			INSERT INTO assets (hostname, machine_id, first_seen, last_seen, is_active, created_at, needs_restarting, restarting_reason, os, agent_version)
 			VALUES ($1, $2, $3, $3, TRUE, CURRENT_TIMESTAMP, $4, $5, $6, $7)
-		`, hostname, machineID, timestamp, needsRestarting, restartingReason, os, agentVersion)
-
-		if err != nil {
-			_, _ = tx.Exec("ROLLBACK TO SAVEPOINT upsert_agent_version")
-			_, err = tx.Exec(`
-				INSERT INTO assets (hostname, machine_id, first_seen, last_seen, is_active, created_at, needs_restarting, restarting_reason, os)
-				VALUES ($1, $2, $3, $3, TRUE, CURRENT_TIMESTAMP, $4, $5, $6)
-			`, hostname, machineID, timestamp, needsRestarting, restartingReason, os)
-			if err != nil {
-				slog.Error("Error inserting asset: " + err.Error())
-				return err
-			}
-		} else {
-			_, _ = tx.Exec("RELEASE SAVEPOINT upsert_agent_version")
+		`, hostname, machineID, seenAt, report.NeedsRestarting, report.RestartingReason, report.OS, report.AgentVersion)
+		if err == nil {
+			slog.Debug("Created new asset: hostname=" + hostname + " machine_id=" + machineID)
 		}
-
-		slog.Debug("Created new asset: hostname=" + hostname + " machine_id=" + machineID)
-		return nil
-	} else if err != nil {
-		slog.Error("Error checking existing asset: " + err.Error())
 		return err
 	}
 
-	// Try UPDATE with agent_version, fallback without if column doesn't exist
-	// Savepoint errors are ignored on purpose: they are transaction
-	// bookkeeping, and a failure surfaces on the statement that follows.
-	_, _ = tx.Exec("SAVEPOINT upsert_agent_version")
-	_, err = tx.Exec(`
-		UPDATE assets
-		SET last_seen = $1, needs_restarting = $2, restarting_reason = $3, os = $4, agent_version = $5
-		WHERE asset_id = $6
-	`, timestamp, needsRestarting, restartingReason, os, agentVersion, existingAssetID)
-
-	if err != nil {
-		_, _ = tx.Exec("ROLLBACK TO SAVEPOINT upsert_agent_version")
+	if report == nil {
 		_, err = tx.Exec(`
-			UPDATE assets
-			SET last_seen = $1, needs_restarting = $2, restarting_reason = $3, os = $4
-			WHERE asset_id = $5
-		`, timestamp, needsRestarting, restartingReason, os, existingAssetID)
-		if err != nil {
-			slog.Error("Error updating asset last_seen: " + err.Error())
-			return err
-		}
+			UPDATE assets SET last_seen = $1, is_active = TRUE, deactivated_at = NULL
+			WHERE asset_id = $2`, seenAt, assetID)
 	} else {
-		_, _ = tx.Exec("RELEASE SAVEPOINT upsert_agent_version")
-	}
-
-	if !existingIsActive {
-		err = am.deactivateAssetsByMachineID(tx, machineID)
-		if err != nil {
-			return err
-		}
-
-		err = am.deactivateAssetsByHostname(tx, hostname)
-		if err != nil {
-			return err
-		}
-
 		_, err = tx.Exec(`
 			UPDATE assets
-			SET is_active = TRUE, deactivated_at = NULL
-			WHERE asset_id = $1
-		`, existingAssetID)
-
-		if err != nil {
-			slog.Error("Error reactivating asset: " + err.Error())
-			return err
-		}
-
+			SET last_seen = $1, is_active = TRUE, deactivated_at = NULL,
+			    needs_restarting = $2, restarting_reason = $3, os = $4, agent_version = $5
+			WHERE asset_id = $6
+		`, seenAt, report.NeedsRestarting, report.RestartingReason, report.OS, report.AgentVersion, assetID)
+	}
+	if err == nil && !isActive {
 		slog.Info("Reactivated asset: hostname=" + hostname + " machine_id=" + machineID)
 	}
-
-	return nil
+	return err
 }
 
-func (am *AssetManager) deactivateAssetsByMachineID(tx *sql.Tx, machineID string) error {
-	_, err := tx.Exec(`
-		UPDATE assets
-		SET is_active = FALSE, deactivated_at = CURRENT_TIMESTAMP
-		WHERE machine_id = $1
-		AND is_active = TRUE
-	`, machineID)
-
+// DeleteMachines removes every asset whose machine_id the subquery machineIDs
+// returns, with its transactions, items and executions, in one database
+// transaction. It returns the number of asset rows removed.
+func DeleteMachines(ctx context.Context, db *sql.DB, machineIDs string, args ...any) (int64, error) {
+	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
-		slog.Error("Error deactivating old assets by machine_id: " + err.Error())
-		return err
+		return 0, err
 	}
+	defer func() { _ = tx.Rollback() }()
 
-	return nil
+	var deleted int64
+	for _, table := range []string{"transaction_items", "transactions", "executions", "assets"} {
+		res, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE machine_id IN (`+machineIDs+`)`, args...)
+		if err != nil {
+			return 0, err
+		}
+		deleted, _ = res.RowsAffected()
+	}
+	return deleted, tx.Commit()
 }
 
-func (am *AssetManager) deactivateAssetsByHostname(tx *sql.Tx, hostname string) error {
-	_, err := tx.Exec(`
-		UPDATE assets
-		SET is_active = FALSE, deactivated_at = CURRENT_TIMESTAMP
-		WHERE hostname = $1
-		AND is_active = TRUE
-	`, hostname)
-
-	if err != nil {
-		slog.Error("Error deactivating old assets by hostname: " + err.Error())
-		return err
-	}
-
-	return nil
-}
-
-func (am *AssetManager) GetActiveAsset(hostname string) (*Asset, error) {
-	var asset Asset
-	var deactivatedAt sql.NullTime
-	var needsRestarting sql.NullBool
-	var restartingReason sql.NullString
-
-	err := am.db.QueryRow(`
-		SELECT asset_id, hostname, machine_id, first_seen, last_seen, is_active, created_at, deactivated_at, needs_restarting, restarting_reason
-		FROM assets
-		WHERE hostname = $1 AND is_active = TRUE
-		LIMIT 1
-	`, hostname).Scan(
-		&asset.AssetID,
-		&asset.Hostname,
-		&asset.MachineID,
-		&asset.FirstSeen,
-		&asset.LastSeen,
-		&asset.IsActive,
-		&asset.CreatedAt,
-		&deactivatedAt,
-		&needsRestarting,
-		&restartingReason,
-	)
-
-	if err != nil {
-		return nil, err
-	}
-
-	if deactivatedAt.Valid {
-		asset.DeactivatedAt = &deactivatedAt.Time
-	}
-
-	if needsRestarting.Valid {
-		asset.NeedsRestarting = &needsRestarting.Bool
-	}
-
-	if restartingReason.Valid {
-		asset.RestartingReason = &restartingReason.String
-	}
-
-	return &asset, nil
-}
-
-func (am *AssetManager) GetAssetByMachineID(machineID string) (*Asset, error) {
-	var asset Asset
-	var deactivatedAt sql.NullTime
-	var needsRestarting sql.NullBool
-	var restartingReason sql.NullString
-
-	err := am.db.QueryRow(`
-		SELECT asset_id, hostname, machine_id, first_seen, last_seen, is_active, created_at, deactivated_at, needs_restarting, restarting_reason
-		FROM assets
-		WHERE machine_id = $1
-		LIMIT 1
-	`, machineID).Scan(
-		&asset.AssetID,
-		&asset.Hostname,
-		&asset.MachineID,
-		&asset.FirstSeen,
-		&asset.LastSeen,
-		&asset.IsActive,
-		&asset.CreatedAt,
-		&deactivatedAt,
-		&needsRestarting,
-		&restartingReason,
-	)
-
-	if err != nil {
-		return nil, err
-	}
-
-	if deactivatedAt.Valid {
-		asset.DeactivatedAt = &deactivatedAt.Time
-	}
-
-	if needsRestarting.Valid {
-		asset.NeedsRestarting = &needsRestarting.Bool
-	}
-
-	if restartingReason.Valid {
-		asset.RestartingReason = &restartingReason.String
-	}
-
-	return &asset, nil
-}
-
-type Asset struct {
-	AssetID          int
-	Hostname         string
-	MachineID        string
-	FirstSeen        time.Time
-	LastSeen         time.Time
-	IsActive         bool
-	CreatedAt        time.Time
-	DeactivatedAt    *time.Time
-	NeedsRestarting  *bool
-	RestartingReason *string
+// CountActiveAssets returns how many assets are active.
+func CountActiveAssets(ctx context.Context, db *sql.DB) (int, error) {
+	var n int
+	err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM assets WHERE is_active = TRUE`).Scan(&n)
+	return n, err
 }

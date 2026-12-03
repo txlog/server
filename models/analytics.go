@@ -2,8 +2,6 @@ package models
 
 import "time"
 
-// ===== Transaction Anomaly Models =====
-
 // AnomalyType represents the type of anomaly detected
 type AnomalyType string
 

@@ -154,7 +154,7 @@
               Pod #{{ $pod.PodID }}
               {{ end }}
             </span>
-            <span class="text-kumo-subtle text-sm ml-2">{{ $pod.TotalAssets }} asset{{ if ne $pod.TotalAssets 1
+            <span class="text-kumo-subtle text-sm ml-2">{{ len $pod.Assets }} asset{{ if ne (len $pod.Assets) 1
               }}s{{ end }}</span>
           </div>
         </div>

@@ -4,12 +4,13 @@ import (
 	"testing"
 
 	"github.com/lib/pq"
+	"github.com/txlog/server/internal/testdb"
 )
 
 // TestVersionSortKeyOrdering checks that version_sort_key orders RPM version
 // strings numerically instead of lexicographically (1.18.0 above 1.9.4).
 func TestVersionSortKeyOrdering(t *testing.T) {
-	db := setupIntegrationTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 
 	tests := []struct {

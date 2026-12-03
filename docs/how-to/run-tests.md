@@ -21,7 +21,7 @@ go test ./models -v
 To run a specific test function:
 
 ```bash
-go test ./models -v -run TestAssetManager_UpsertAsset
+go test ./models -v -run TestUpsertAsset
 ```
 
 ## Test Database

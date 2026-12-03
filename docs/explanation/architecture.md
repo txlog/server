@@ -37,7 +37,7 @@ and its _physical_ instantiation.
 
 - **Problem**: If "web-01" is re-imaged, it generates a new `/etc/machine-id`. To a naive system, this looks like a new
   server, breaking history continuity.
-- **Solution**: The `AssetManager` (`models/asset_manager.go`) implements a logic to link `hostname` (logical ID) with
+- **Solution**: `models.UpsertAsset` (`models/asset_manager.go`) links `hostname` (logical ID) with
   `machine_id` (physical ID).
   - When a new `machine_id` reports with an existing `hostname`, the system automatically "deactivates" the old asset
     and creates a new active one.

@@ -6,11 +6,10 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"strconv"
+	"slices"
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	_ "github.com/lib/pq"
 	"github.com/txlog/server/models"
 )
 
@@ -88,6 +87,11 @@ func GetTransactionIDs(database *sql.DB) gin.HandlerFunc {
 			}
 			transactions = append(transactions, id)
 		}
+		if err := rows.Err(); err != nil {
+			slog.Error("Error scanning transaction_ids: " + err.Error())
+			c.AbortWithStatusJSON(http.StatusInternalServerError, "Error scanning transaction_ids")
+			return
+		}
 
 		if transactions == nil {
 			c.JSON(http.StatusOK, []int{})
@@ -119,25 +123,10 @@ func GetTransactions(database *sql.DB) gin.HandlerFunc {
 			return
 		}
 
-		limit := 100
-		if l, err := strconv.Atoi(c.Query("limit")); err == nil && l > 0 {
-			limit = l
-			if limit > 500 {
-				limit = 500
-			}
-		}
+		limit, offset := limitOffset(c)
 
-		offset := 0
-		if o, err := strconv.Atoi(c.Query("offset")); err == nil && o > 0 {
-			offset = o
-		}
-
-		var rows *sql.Rows
-		var err error
-
-		rows, err = database.QueryContext(c.Request.Context(), `
-      SELECT transaction_id, hostname, begin_time, end_time, actions, altered, "user", return_code,
-           release_version, command_line, comment, scriptlet_output
+		rows, err := database.QueryContext(c.Request.Context(), `
+      SELECT `+models.TransactionColumns+`
       FROM public.transactions
       WHERE machine_id = $1
       ORDER BY transaction_id DESC
@@ -154,36 +143,18 @@ func GetTransactions(database *sql.DB) gin.HandlerFunc {
 
 		transactions := []models.Transaction{}
 		for rows.Next() {
-			var transaction models.Transaction
-			var beginTime sql.NullTime
-			var endTime sql.NullTime
-			err := rows.Scan(
-				&transaction.TransactionID,
-				&transaction.Hostname,
-				&beginTime,
-				&endTime,
-				&transaction.Actions,
-				&transaction.Altered,
-				&transaction.User,
-				&transaction.ReturnCode,
-				&transaction.ReleaseVersion,
-				&transaction.CommandLine,
-				&transaction.Comment,
-				&transaction.ScriptletOutput,
-			)
-
+			transaction, err := models.ScanTransaction(rows)
 			if err != nil {
 				slog.Error("Error iterating transactions: " + err.Error())
 				c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "Internal server error"})
 				return
 			}
-			if beginTime.Valid {
-				transaction.BeginTime = &beginTime.Time
-			}
-			if endTime.Valid {
-				transaction.EndTime = &endTime.Time
-			}
 			transactions = append(transactions, transaction)
+		}
+		if err := rows.Err(); err != nil {
+			slog.Error("Error iterating transactions: " + err.Error())
+			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "Internal server error"})
+			return
 		}
 
 		c.JSON(http.StatusOK, transactions)
@@ -221,26 +192,21 @@ func PostTransactions(database *sql.DB) gin.HandlerFunc {
 			return
 		}
 
-		// Convert *time.Time to sql.NullTime
-		var beginTime sql.NullTime
+		var beginTime, endTime sql.NullTime
 		if body.BeginTime != nil {
-			beginTime.Time = *body.BeginTime
-			beginTime.Valid = true
+			beginTime = sql.NullTime{Time: *body.BeginTime, Valid: true}
 		}
-
-		var endTime sql.NullTime
 		if body.EndTime != nil {
-			endTime.Time = *body.EndTime
-			endTime.Valid = true
+			endTime = sql.NullTime{Time: *body.EndTime, Valid: true}
 		}
 
-		// Start database transaction
 		tx, err := database.BeginTx(c.Request.Context(), nil)
 		if err != nil {
 			slog.Error("Error beginning transaction: " + err.Error())
 			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "Database error"})
 			return
 		}
+		defer func() { _ = tx.Rollback() }() // a no-op after Commit
 
 		// A regular build never re-sends what the server already has, so ignoring
 		// the duplicate is enough. 'txlog build --force' sets replace=true to
@@ -261,7 +227,6 @@ func PostTransactions(database *sql.DB) gin.HandlerFunc {
         scriptlet_output = EXCLUDED.scriptlet_output`
 		}
 
-		// Insert the rpm transaction
 		result, err := tx.Exec(`
       INSERT INTO transactions (
         transaction_id, machine_id, hostname, begin_time, end_time, actions, altered, "user",
@@ -285,7 +250,6 @@ func PostTransactions(database *sql.DB) gin.HandlerFunc {
 			body.ScriptletOutput)
 
 		if err != nil {
-			tx.Rollback()
 			slog.Error("Error inserting transaction: " + err.Error())
 			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "Database error"})
 			return
@@ -293,38 +257,35 @@ func PostTransactions(database *sql.DB) gin.HandlerFunc {
 
 		rowsAffected, err := result.RowsAffected()
 		if err != nil {
-			tx.Rollback()
 			slog.Error("Error checking rows affected: " + err.Error())
 			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "Database error"})
 			return
 		}
 
 		if rowsAffected == 0 {
-			tx.Rollback()
 			c.JSON(http.StatusOK, gin.H{"message": "Transaction already exists"})
 			return
 		}
 
 		// The replace path rewrites the item list rather than adding to it, so the
-		// old rows go first. Outside the len() guard below: a payload with no
-		// items still means the stored ones are gone.
+		// old rows go first, even when the payload has no items.
 		if replace {
 			_, err = tx.Exec(
 				`DELETE FROM transaction_items WHERE transaction_id = $1 AND machine_id = $2`,
 				body.TransactionID, body.MachineID)
 			if err != nil {
-				tx.Rollback()
 				slog.Error("Error deleting transaction items: " + err.Error())
 				c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "Database error"})
 				return
 			}
 		}
 
-		// Batch insert rpm transaction items
-		if len(body.Items) > 0 {
-			valueStrings := make([]string, 0, len(body.Items))
-			valueArgs := make([]any, 0, len(body.Items)*10)
-			for i, item := range body.Items {
+		// Each item takes 10 of the 65535 parameters a PostgreSQL statement allows.
+		const itemsPerInsert = 1000
+		for batch := range slices.Chunk(body.Items, itemsPerInsert) {
+			valueStrings := make([]string, 0, len(batch))
+			valueArgs := make([]any, 0, len(batch)*10)
+			for i, item := range batch {
 				base := i * 10
 				valueStrings = append(valueStrings, fmt.Sprintf(
 					"($%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d)",
@@ -336,35 +297,24 @@ func PostTransactions(database *sql.DB) gin.HandlerFunc {
 					item.Release, item.Epoch, item.Arch,
 					item.Repo, item.FromRepo)
 			}
-			query := `INSERT INTO transaction_items (
+			_, err = tx.Exec(`INSERT INTO transaction_items (
 				transaction_id, machine_id, action, package, version, release, epoch, arch, repo, from_repo
-			) VALUES ` + strings.Join(valueStrings, ",")
-			_, err = tx.Exec(query, valueArgs...)
+			) VALUES `+strings.Join(valueStrings, ","), valueArgs...)
 			if err != nil {
-				tx.Rollback()
 				slog.Error("Error inserting transaction items: " + err.Error())
 				c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "Database error"})
 				return
 			}
 		}
 
-		assetManager := models.NewAssetManager(database)
-		timestamp := body.BeginTime
-		if timestamp == nil {
-			now := beginTime.Time
-			timestamp = &now
-		}
-		err = assetManager.UpsertAsset(tx, body.Hostname, body.MachineID, *timestamp, sql.NullBool{}, sql.NullString{}, "", "")
+		err = models.UpsertAsset(tx, body.Hostname, body.MachineID, beginTime.Time, nil)
 		if err != nil {
-			tx.Rollback()
 			slog.Error("Error upserting asset:" + err.Error())
 			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "Failed to update asset registry"})
 			return
 		}
 
-		// Commit the database transaction
 		if err = tx.Commit(); err != nil {
-			tx.Rollback()
 			slog.Error("Error committing transaction: " + err.Error())
 			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "Database error"})
 			return

@@ -535,7 +535,7 @@
     var listArea = document.getElementById('preview-list-env');
     if (!val) { resultArea.classList.add('hidden'); return; }
 
-    fetch('/admin/topology/preview-env?match_value=' + encodeURIComponent(val))
+    fetch('/admin/topology/preview-match?match_value=' + encodeURIComponent(val))
       .then(function (r) { return r.json(); })
       .then(function (data) {
         resultArea.classList.remove('hidden');
@@ -564,7 +564,7 @@
     var listArea = document.getElementById('preview-list-svc');
     if (!val) { resultArea.classList.add('hidden'); return; }
 
-    fetch('/admin/topology/preview-svc?match_value=' + encodeURIComponent(val))
+    fetch('/admin/topology/preview-match?match_value=' + encodeURIComponent(val))
       .then(function (r) { return r.json(); })
       .then(function (data) {
         resultArea.classList.remove('hidden');
@@ -584,7 +584,7 @@
     document.getElementById('preview-modal-env-match').textContent = matchValue;
     document.getElementById('preview-modal-env-list').innerHTML = '<span class="text-kumo-muted">Loading...</span>';
     openModal('modal-preview-env');
-    fetch('/admin/topology/preview-env?match_value=' + encodeURIComponent(matchValue))
+    fetch('/admin/topology/preview-match?match_value=' + encodeURIComponent(matchValue))
       .then(function (r) { return r.json(); })
       .then(function (data) {
         var list = document.getElementById('preview-modal-env-list');
@@ -610,7 +610,7 @@
     document.getElementById('preview-modal-svc-match').textContent = matchValue;
     document.getElementById('preview-modal-svc-list').innerHTML = '<span class="text-kumo-muted">Loading...</span>';
     openModal('modal-preview-svc');
-    fetch('/admin/topology/preview-svc?match_value=' + encodeURIComponent(matchValue))
+    fetch('/admin/topology/preview-match?match_value=' + encodeURIComponent(matchValue))
       .then(function (r) { return r.json(); })
       .then(function (data) {
         var list = document.getElementById('preview-modal-svc-list');

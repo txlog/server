@@ -26,7 +26,7 @@
               </tr>
               <tr>
                 <td class="font-medium">Client Secret</td>
-                <td><code class="bg-kumo-tint border border-kumo-line text-xs font-mono px-2 py-0.5 rounded-sm">{{ maskString .Context.Keys.env.oidcClientSecret }}</code>
+                <td><code class="bg-kumo-tint border border-kumo-line text-xs font-mono px-2 py-0.5 rounded-sm">{{ .Context.Keys.env.oidcClientSecret }}</code>
                 </td>
               </tr>
               <tr>
@@ -34,15 +34,6 @@
                 <td><code
                     class="bg-kumo-tint text-xs font-mono px-2 py-0.5 rounded break-all">{{ .Context.Keys.env.oidcRedirectUrl }}</code>
                 </td>
-              </tr>
-              <tr>
-                <td class="font-medium">Skip TLS Verify</td>
-                <td>{{ if eq .Context.Keys.env.oidcSkipTlsVerify "true" }}<span
-                    class="bg-kumo-warning/10 text-kumo-warning text-xs font-bold px-2 py-0.5 rounded-md">Yes
-                    (Insecure)</span>{{ else }}<span
-                    class="bg-kumo-success/10 text-kumo-success text-xs font-bold px-2 py-0.5 rounded-md">No
-                    (Secure)</span>{{
-                  end }}</td>
               </tr>
             </tbody>
           </table>
@@ -92,15 +83,6 @@
                   end }}</td>
               </tr>
               <tr>
-                <td class="font-medium">Skip TLS Verify</td>
-                <td>{{ if eq .Context.Keys.env.ldapSkipTlsVerify "true" }}<span
-                    class="bg-kumo-warning/10 text-kumo-warning text-xs font-bold px-2 py-0.5 rounded-md">Yes
-                    (Insecure)</span>{{ else }}<span
-                    class="bg-kumo-success/10 text-kumo-success text-xs font-bold px-2 py-0.5 rounded-md">No
-                    (Secure)</span>{{
-                  end }}</td>
-              </tr>
-              <tr>
                 <td class="font-medium">Base DN</td>
                 <td><code
                     class="bg-kumo-tint text-xs font-mono px-2 py-0.5 rounded break-all">{{ .Context.Keys.env.ldapBaseDn }}</code>
@@ -114,7 +96,7 @@
               </tr>
               <tr>
                 <td class="font-medium">Bind Password</td>
-                <td>{{ if .Context.Keys.env.ldapBindPassword }}<code class="bg-kumo-tint border border-kumo-line text-xs font-mono px-2 py-0.5 rounded-sm">{{ maskString .Context.Keys.env.ldapBindPassword }}</code>{{
+                <td>{{ if .Context.Keys.env.ldapBindPassword }}<code class="bg-kumo-tint border border-kumo-line text-xs font-mono px-2 py-0.5 rounded-sm">{{ .Context.Keys.env.ldapBindPassword }}</code>{{
                   else }}<span class="text-kumo-muted">Not set</span>{{ end }}</td>
               </tr>
               <tr>

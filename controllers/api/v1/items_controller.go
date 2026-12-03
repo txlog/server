@@ -7,7 +7,6 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
-	_ "github.com/lib/pq"
 	"github.com/txlog/server/models"
 )
 
@@ -27,26 +26,9 @@ import (
 //	@Router			/v1/items/ids [get]
 func GetItemIDs(database *sql.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		machineID := c.Query("machine_id")
-		transactionID := c.Query("transaction_id")
-
-		if machineID == "" {
-			c.AbortWithStatusJSON(http.StatusBadRequest, "machine_id is required")
+		machineID, transactionID, ok := itemsTransaction(c, database)
+		if !ok {
 			return
-		}
-
-		if transactionID == "" {
-			// If no transaction_id provided, get the latest one
-			row := database.QueryRowContext(c.Request.Context(), `
-        SELECT transaction_id
-        FROM public.transaction_items
-        WHERE machine_id = $1
-        ORDER BY transaction_id DESC
-        LIMIT 1`, machineID)
-			if err := row.Scan(&transactionID); err != nil {
-				c.AbortWithStatusJSON(http.StatusBadRequest, "No transactions found for this machine")
-				return
-			}
 		}
 
 		rows, err := database.QueryContext(c.Request.Context(), `
@@ -75,6 +57,11 @@ func GetItemIDs(database *sql.DB) gin.HandlerFunc {
 			}
 			items = append(items, id)
 		}
+		if err := rows.Err(); err != nil {
+			slog.Error("Error scanning transaction_ids: " + err.Error())
+			c.AbortWithStatusJSON(http.StatusInternalServerError, "Error scanning transaction_ids")
+			return
+		}
 
 		if items == nil {
 			c.JSON(http.StatusOK, []int{})
@@ -98,69 +85,16 @@ func GetItemIDs(database *sql.DB) gin.HandlerFunc {
 //	@Router			/v1/items [get]
 func GetItems(database *sql.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		machineID := c.Query("machine_id")
-		transactionID := c.Query("transaction_id")
-
-		if machineID == "" {
-			c.AbortWithStatusJSON(http.StatusBadRequest, "machine_id is required")
+		machineID, transactionID, ok := itemsTransaction(c, database)
+		if !ok {
 			return
 		}
 
-		if transactionID == "" {
-			// If no transaction_id provided, get the latest one
-			row := database.QueryRowContext(c.Request.Context(), `
-        SELECT transaction_id
-        FROM public.transaction_items
-        WHERE machine_id = $1
-        ORDER BY transaction_id DESC
-        LIMIT 1`, machineID)
-			if err := row.Scan(&transactionID); err != nil {
-				c.AbortWithStatusJSON(http.StatusBadRequest, "No transactions found for this machine")
-				return
-			}
-		}
-
-		var transaction models.Transaction
-		var beginTime sql.NullTime
-		var endTime sql.NullTime
-
-		// Query for transaction details using QueryRow since we expect only one row
-		row := database.QueryRowContext(c.Request.Context(), `
-      SELECT
-        transaction_id,
-        hostname,
-        begin_time,
-        end_time,
-        actions,
-        altered,
-        "user",
-        return_code,
-        release_version,
-        command_line,
-        comment,
-        scriptlet_output
-      FROM public.transactions
-      WHERE machine_id = $1
-      AND transaction_id = $2`,
-			machineID,
-			transactionID,
-		)
-
-		err := row.Scan(
-			&transaction.TransactionID,
-			&transaction.Hostname,
-			&beginTime,
-			&endTime,
-			&transaction.Actions,
-			&transaction.Altered,
-			&transaction.User,
-			&transaction.ReturnCode,
-			&transaction.ReleaseVersion,
-			&transaction.CommandLine,
-			&transaction.Comment,
-			&transaction.ScriptletOutput,
-		)
-
+		transaction, err := models.ScanTransaction(database.QueryRowContext(c.Request.Context(), `
+			SELECT `+models.TransactionColumns+`
+			FROM public.transactions
+			WHERE machine_id = $1 AND transaction_id = $2`,
+			machineID, transactionID))
 		if errors.Is(err, sql.ErrNoRows) {
 			c.JSON(http.StatusOK, gin.H{})
 			return
@@ -170,15 +104,6 @@ func GetItems(database *sql.DB) gin.HandlerFunc {
 			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "Internal server error"})
 			return
 		}
-
-		if beginTime.Valid {
-			transaction.BeginTime = &beginTime.Time
-		}
-		if endTime.Valid {
-			transaction.EndTime = &endTime.Time
-		}
-
-		// details about the items
 
 		rows, err := database.QueryContext(c.Request.Context(), `
     SELECT
@@ -226,7 +151,42 @@ func GetItems(database *sql.DB) gin.HandlerFunc {
 
 			transaction.Items = append(transaction.Items, transactionItem)
 		}
+		if err := rows.Err(); err != nil {
+			slog.Error("Error reading transaction item: " + err.Error())
+			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "Internal server error"})
+			return
+		}
 
 		c.JSON(http.StatusOK, transaction)
 	}
+}
+
+// itemsTransaction reads ?machine_id and ?transaction_id, which defaults to
+// the machine's latest transaction that has items. On failure it answers the
+// request and returns false.
+func itemsTransaction(c *gin.Context, db *sql.DB) (machineID, transactionID string, ok bool) {
+	machineID = c.Query("machine_id")
+	transactionID = c.Query("transaction_id")
+	if machineID == "" {
+		c.AbortWithStatusJSON(http.StatusBadRequest, "machine_id is required")
+		return "", "", false
+	}
+	if transactionID != "" {
+		return machineID, transactionID, true
+	}
+	err := db.QueryRowContext(c.Request.Context(), `
+		SELECT transaction_id FROM transaction_items
+		WHERE machine_id = $1
+		ORDER BY transaction_id DESC
+		LIMIT 1`, machineID).Scan(&transactionID)
+	if errors.Is(err, sql.ErrNoRows) {
+		c.AbortWithStatusJSON(http.StatusBadRequest, "No transactions found for this machine")
+		return "", "", false
+	}
+	if err != nil {
+		slog.Error("Error finding the latest transaction: " + err.Error())
+		c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "Internal server error"})
+		return "", "", false
+	}
+	return machineID, transactionID, true
 }

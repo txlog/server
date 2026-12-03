@@ -9,23 +9,9 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	_ "github.com/lib/pq"
+	"github.com/txlog/server/internal/testdb"
 	"github.com/txlog/server/models"
 )
-
-func setupMachinesTestDB(t *testing.T) *sql.DB {
-	connStr := "host=localhost port=5432 user=postgres password=postgres dbname=txlog_test sslmode=disable"
-	db, err := sql.Open("postgres", connStr)
-	if err != nil {
-		t.Skip("Skipping test: PostgreSQL not available")
-	}
-
-	if err := db.Ping(); err != nil {
-		t.Skip("Skipping test: Cannot connect to PostgreSQL")
-	}
-
-	return db
-}
 
 func cleanupMachinesTestData(t *testing.T, db *sql.DB) {
 	_, err := db.Exec("DELETE FROM executions WHERE hostname LIKE 'machines-test-%'")
@@ -61,8 +47,7 @@ func createTestAssetWithExecution(t *testing.T, db *sql.DB, hostname, machineID,
 
 	// Insert asset. GetMachines filters on assets.os and assets.agent_version,
 	// so the values have to reach the asset row, not just the execution.
-	am := models.NewAssetManager(db)
-	err = am.UpsertAsset(tx, hostname, machineID, timestamp, sql.NullBool{}, sql.NullString{}, os, agentVersion)
+	err = models.UpsertAsset(tx, hostname, machineID, timestamp, &models.AssetReport{OS: os, AgentVersion: agentVersion})
 	if err != nil {
 		t.Fatalf("Failed to insert asset: %v", err)
 	}
@@ -73,7 +58,7 @@ func createTestAssetWithExecution(t *testing.T, db *sql.DB, hostname, machineID,
 }
 
 func TestGetMachines_ReturnsActiveAssets(t *testing.T) {
-	db := setupMachinesTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 	defer cleanupMachinesTestData(t, db)
 
@@ -124,7 +109,7 @@ func TestGetMachines_ReturnsActiveAssets(t *testing.T) {
 }
 
 func TestGetMachines_FilterByOS(t *testing.T) {
-	db := setupMachinesTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 	defer cleanupMachinesTestData(t, db)
 
@@ -172,7 +157,7 @@ func TestGetMachines_FilterByOS(t *testing.T) {
 }
 
 func TestGetMachines_FilterByAgentVersion(t *testing.T) {
-	db := setupMachinesTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 	defer cleanupMachinesTestData(t, db)
 
@@ -220,7 +205,7 @@ func TestGetMachines_FilterByAgentVersion(t *testing.T) {
 }
 
 func TestGetMachines_OnlyActiveAssets(t *testing.T) {
-	db := setupMachinesTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 	defer cleanupMachinesTestData(t, db)
 
@@ -274,7 +259,7 @@ func TestGetMachines_OnlyActiveAssets(t *testing.T) {
 }
 
 func TestGetMachines_CombinedFilters(t *testing.T) {
-	db := setupMachinesTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 	defer cleanupMachinesTestData(t, db)
 

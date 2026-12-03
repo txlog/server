@@ -1,133 +1,54 @@
 package middleware
 
 import (
-	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/txlog/server/auth"
 )
 
-// APIKeyMiddleware validates API keys for /v1 endpoints
-// It also allows access for users authenticated via session cookie
+// APIKeyMiddleware requires an API key, in X-API-Key or as a bearer token, on
+// /v1. A browser with a signed-in session passes without one, so dashboard
+// pages can call the API.
 func APIKeyMiddleware(db *sql.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		// First, try to get API key from header (no DB query needed yet)
-		apiKey := c.GetHeader("X-API-Key")
-
-		// Also check Authorization header as fallback (Bearer token format)
-		if apiKey == "" {
-			authHeader := c.GetHeader("Authorization")
-			if strings.HasPrefix(authHeader, "Bearer ") {
-				apiKey = strings.TrimPrefix(authHeader, "Bearer ")
-			}
+		key := c.GetHeader("X-API-Key")
+		if key == "" {
+			key, _ = strings.CutPrefix(c.GetHeader("Authorization"), "Bearer ")
 		}
 
-		// If no API key provided, check for session authentication (for UI requests)
-		// This avoids unnecessary session DB queries when API key is present
-		if apiKey == "" {
-			if sessionID, err := c.Cookie("session_id"); err == nil && sessionID != "" {
-				if isValidSession(db, sessionID) {
-					c.Next()
-					return
-				}
+		if key == "" {
+			user, err := auth.SessionUser(c, db)
+			if err != nil {
+				slog.Error("Reading the session failed: " + err.Error())
+				c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "Internal server error."})
+				return
 			}
-
-			// No API key and no valid session
+			if user != nil {
+				c.Next()
+				return
+			}
 			slog.Warn("API request without API key from " + c.ClientIP())
-			c.JSON(http.StatusUnauthorized, gin.H{
-				"error": "API key required. Please provide X-API-Key header.",
-			})
-			c.Abort()
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "API key required. Please provide X-API-Key header."})
 			return
 		}
 
-		// Validate API key format (should start with txlog_)
-		if !strings.HasPrefix(apiKey, "txlog_") {
-			slog.Warn("API request with invalid key format from " + c.ClientIP())
-			c.JSON(http.StatusUnauthorized, gin.H{
-				"error": "Invalid API key format.",
-			})
-			c.Abort()
+		err := auth.CheckAPIKey(db, key)
+		if errors.Is(err, auth.ErrInvalidAPIKey) {
+			slog.Warn("API request with an invalid key from " + c.ClientIP())
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "Invalid API key."})
 			return
 		}
-
-		// Hash the provided API key
-		hash := sha256.Sum256([]byte(apiKey))
-		keyHash := hex.EncodeToString(hash[:])
-
-		// Check if API key exists and is active
-		var keyID int
-		var isActive bool
-		query := `
-			SELECT id, is_active
-			FROM api_keys
-			WHERE key_hash = $1
-		`
-		err := db.QueryRow(query, keyHash).Scan(&keyID, &isActive)
-
-		if errors.Is(err, sql.ErrNoRows) {
-			slog.Warn("API request with non-existent key from " + c.ClientIP())
-			c.JSON(http.StatusUnauthorized, gin.H{
-				"error": "Invalid API key.",
-			})
-			c.Abort()
-			return
-		}
-
 		if err != nil {
 			slog.Error("Database error validating API key: " + err.Error())
-			c.JSON(http.StatusInternalServerError, gin.H{
-				"error": "Internal server error.",
-			})
-			c.Abort()
+			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "Internal server error."})
 			return
 		}
-
-		if !isActive {
-			slog.Warn(fmt.Sprintf("API request with inactive key (ID: %d) from %s", keyID, c.ClientIP()))
-			c.JSON(http.StatusUnauthorized, gin.H{
-				"error": "Invalid API key.",
-			})
-			c.Abort()
-			return
-		}
-
-		// Update last_used_at timestamp (async, don't block request)
-		// Update last_used_at timestamp (async, don't block request)
-		go func(id int) {
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			defer cancel()
-			updateQuery := `UPDATE api_keys SET last_used_at = $1 WHERE id = $2`
-			_, err := db.ExecContext(ctx, updateQuery, time.Now(), id)
-			if err != nil {
-				slog.Error("Failed to update last_used_at for API key: " + err.Error())
-			}
-		}(keyID)
-
-		// Store API key ID in context for potential logging
-		c.Set("api_key_id", keyID)
 
 		c.Next()
 	}
-}
-
-// isValidSession checks if a session ID corresponds to a valid, active session
-func isValidSession(db *sql.DB, sessionID string) bool {
-	query := `
-		SELECT COUNT(*)
-		FROM user_sessions s
-		INNER JOIN users u ON s.user_id = u.id
-		WHERE s.id = $1 AND s.is_active = true AND s.expires_at > NOW() AND u.is_active = true
-	`
-	var count int
-	err := db.QueryRow(query, sessionID).Scan(&count)
-	return err == nil && count > 0
 }

@@ -9,22 +9,8 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	_ "github.com/lib/pq"
+	"github.com/txlog/server/internal/testdb"
 )
-
-func setupReportsTestDB(t *testing.T) *sql.DB {
-	connStr := "host=localhost port=5432 user=postgres password=postgres dbname=txlog_test sslmode=disable"
-	db, err := sql.Open("postgres", connStr)
-	if err != nil {
-		t.Skip("Skipping test: PostgreSQL not available")
-	}
-
-	if err := db.Ping(); err != nil {
-		t.Skip("Skipping test: Cannot connect to PostgreSQL")
-	}
-
-	return db
-}
 
 func cleanupReportsTestData(t *testing.T, db *sql.DB) {
 	_, err := db.Exec("DELETE FROM transaction_items WHERE machine_id LIKE 'report-test-%'")
@@ -46,7 +32,7 @@ func cleanupReportsTestData(t *testing.T, db *sql.DB) {
 }
 
 func TestGetMonthlyReport_MissingParameters(t *testing.T) {
-	db := setupReportsTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 
 	gin.SetMode(gin.TestMode)
@@ -77,7 +63,7 @@ func TestGetMonthlyReport_MissingParameters(t *testing.T) {
 }
 
 func TestGetMonthlyReport_InvalidParameters(t *testing.T) {
-	db := setupReportsTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 
 	gin.SetMode(gin.TestMode)
@@ -110,46 +96,8 @@ func TestGetMonthlyReport_InvalidParameters(t *testing.T) {
 	}
 }
 
-func TestGetMonthlyReport_ValidParameters(t *testing.T) {
-	db := setupReportsTestDB(t)
-	defer db.Close()
-
-	gin.SetMode(gin.TestMode)
-	router := gin.New()
-	router.GET("/v1/reports/monthly", GetMonthlyReport(db))
-
-	req, _ := http.NewRequest("GET", "/v1/reports/monthly?month=12&year=2025", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-
-	if w.Code != http.StatusOK {
-		t.Errorf("Expected status 200, got %d", w.Code)
-	}
-
-	var response MonthlyReportResponse
-	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
-		t.Fatalf("Failed to unmarshal response: %v", err)
-	}
-
-	if response.Month != 12 {
-		t.Errorf("Expected month 12, got %d", response.Month)
-	}
-
-	if response.Year != 2025 {
-		t.Errorf("Expected year 2025, got %d", response.Year)
-	}
-
-	if response.AssetCount < 0 {
-		t.Errorf("Expected asset count >= 0, got %d", response.AssetCount)
-	}
-
-	if response.Packages == nil {
-		t.Errorf("Expected packages to be an array, got nil")
-	}
-}
-
 func TestGetMonthlyReport_ResponseStructure(t *testing.T) {
-	db := setupReportsTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 
 	gin.SetMode(gin.TestMode)
@@ -180,7 +128,7 @@ func TestGetMonthlyReport_ResponseStructure(t *testing.T) {
 }
 
 func TestGetMonthlyReport_WithTestData(t *testing.T) {
-	db := setupReportsTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 	defer cleanupReportsTestData(t, db)
 
@@ -189,22 +137,12 @@ func TestGetMonthlyReport_WithTestData(t *testing.T) {
 	hostname := "report-test-server01"
 	now := time.Now()
 
-	// Insert asset
 	_, err := db.Exec(`
-		INSERT INTO assets (machine_id, hostname, is_active, first_seen, last_seen)
-		VALUES ($1, $2, TRUE, $3, $3)
+		INSERT INTO assets (machine_id, hostname, is_active, first_seen, last_seen, os, agent_version)
+		VALUES ($1, $2, TRUE, $3, $3, 'Red Hat Enterprise Linux 9.3', '1.0.0')
 	`, machineID, hostname, now)
 	if err != nil {
 		t.Fatalf("Failed to insert asset: %v", err)
-	}
-
-	// Insert execution with OS
-	_, err = db.Exec(`
-		INSERT INTO executions (machine_id, hostname, executed_at, success, os, agent_version)
-		VALUES ($1, $2, $3, TRUE, 'Red Hat Enterprise Linux 9.3', '1.0.0')
-	`, machineID, hostname, now)
-	if err != nil {
-		t.Fatalf("Failed to insert execution: %v", err)
 	}
 
 	// Insert transaction
@@ -220,7 +158,7 @@ func TestGetMonthlyReport_WithTestData(t *testing.T) {
 	// Insert transaction item
 	_, err = db.Exec(`
 		INSERT INTO transaction_items (transaction_id, machine_id, action, package, version, release, arch)
-		VALUES ($1, $2, 'Upgraded', 'test-package', '1.0.0', '1.el9', 'x86_64')
+		VALUES ($1, $2, 'Upgrade', 'test-package', '1.0.0', '1.el9', 'x86_64')
 	`, transactionID, machineID)
 	if err != nil {
 		t.Fatalf("Failed to insert transaction_item: %v", err)
@@ -272,7 +210,7 @@ func TestGetMonthlyReport_WithTestData(t *testing.T) {
 }
 
 func TestGetMonthlyReport_EmptyPeriod(t *testing.T) {
-	db := setupReportsTestDB(t)
+	db := testdb.Open(t)
 	defer db.Close()
 
 	gin.SetMode(gin.TestMode)
@@ -295,28 +233,5 @@ func TestGetMonthlyReport_EmptyPeriod(t *testing.T) {
 
 	if len(response.Packages) != 0 {
 		t.Errorf("Expected 0 packages for future date, got %d", len(response.Packages))
-	}
-}
-
-func TestGetMonthlyReport_AllMonths(t *testing.T) {
-	db := setupReportsTestDB(t)
-	defer db.Close()
-
-	gin.SetMode(gin.TestMode)
-	router := gin.New()
-	router.GET("/v1/reports/monthly", GetMonthlyReport(db))
-
-	// Test all valid months
-	for month := 1; month <= 12; month++ {
-		t.Run("month_"+string(rune('0'+month/10))+string(rune('0'+month%10)), func(t *testing.T) {
-			url := "/v1/reports/monthly?month=" + string(rune('0'+month/10)) + string(rune('0'+month%10)) + "&year=2025"
-			req, _ := http.NewRequest("GET", url, nil)
-			w := httptest.NewRecorder()
-			router.ServeHTTP(w, req)
-
-			if w.Code != http.StatusOK {
-				t.Errorf("Expected status 200 for month %d, got %d", month, w.Code)
-			}
-		})
 	}
 }

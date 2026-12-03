@@ -2,8 +2,8 @@ package models
 
 import (
 	"database/sql"
-	"errors"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"strings"
 
@@ -23,217 +23,115 @@ func NewTopologyManager(db *sql.DB) *TopologyManager {
 	return &TopologyManager{db: db}
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Template compilation
-// ─────────────────────────────────────────────────────────────────────────────
-
-// CompilationResult holds the result of compiling a template.
+// CompilationResult is a template compiled into an anchored PostgreSQL regex
+// and the capture group of its :seq tag, if any.
 type CompilationResult struct {
 	CompiledPattern string
-	TagPositions    string // JSON array
-	EnvGroupIndex   *int
-	SvcGroupIndex   *int
 	SeqGroupIndex   *int
 }
 
-// CompileTemplate converts a user-friendly hostname template into a
-// PostgreSQL-compatible anchored regex string. It also calculates the
-// positions and capture group indices for each tag.
-//
-// Supported tags:
-//   - :env  → (.+?)      environment identifier
-//   - :svc  → (.+?)      service identifier
-//   - :seq  → (\d+)      pod sequence number
-//   - :any  → .*         wildcard (not captured)
-//
-// Literal parts of the template are preserved as exact matches (anchors).
-func (tm *TopologyManager) CompileTemplate(template string) (*CompilationResult, error) {
-	if template == "" {
-		return nil, errors.New("template must not be empty")
-	}
+var tagRegex = regexp.MustCompile(`:env|:svc|:seq|:any`)
 
-	// Ensure the template contains at least one known tag (excluding :any).
-	hasTag := false
-	for _, tag := range []string{":env", ":svc", ":seq"} {
-		if strings.Contains(template, tag) {
-			hasTag = true
-			break
-		}
+// CompileTemplate compiles a hostname template against the environment and
+// service values currently configured.
+func (tm *TopologyManager) CompileTemplate(template string) (*CompilationResult, error) {
+	envVals, svcVals, err := tm.knownValues()
+	if err != nil {
+		return nil, err
 	}
-	if !hasTag {
+	return compileTemplate(template, envVals, svcVals)
+}
+
+// knownValues returns every configured environment and service value,
+// regex-quoted, longest first.
+func (tm *TopologyManager) knownValues() (envVals, svcVals []string, err error) {
+	load := func(table string) ([]string, error) {
+		rows, err := tm.db.Query(`SELECT match_value FROM ` + table + ` ORDER BY length(match_value) DESC`)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		var vals []string
+		for rows.Next() {
+			var v string
+			if err := rows.Scan(&v); err != nil {
+				return nil, err
+			}
+			for part := range strings.SplitSeq(v, "|") {
+				if part != "" {
+					vals = append(vals, regexp.QuoteMeta(part))
+				}
+			}
+		}
+		return vals, rows.Err()
+	}
+	if envVals, err = load("environment_names"); err != nil {
+		return nil, nil, err
+	}
+	svcVals, err = load("service_names")
+	return envVals, svcVals, err
+}
+
+// compileTemplate converts a hostname template into an anchored regex. Literal
+// text matches exactly; the tags become:
+//
+//   - :env, :svc  a capture that prefers a known value (envVals, svcVals) and
+//     otherwise takes as little as possible
+//   - :seq        a capture of a whole number
+//   - :any        anything, uncaptured; greedy before :seq, so :seq gets the
+//     last number in the hostname
+func compileTemplate(template string, envVals, svcVals []string) (*CompilationResult, error) {
+	if !strings.Contains(template, ":env") && !strings.Contains(template, ":svc") && !strings.Contains(template, ":seq") {
 		return nil, fmt.Errorf("template must contain at least one tag (:env, :svc or :seq), got: %q", template)
 	}
 
-	// Split the template into segments of literal text and tags.
-	// We replace each tag with a unique placeholder.
-	const placeholder = "\x00"
-
-	// Fetch known values for sticky matching.
-	var envVals, svcVals []string
-	if tm.db != nil {
-		rows, _ := tm.db.Query(`SELECT match_value FROM environment_names ORDER BY length(match_value) DESC`)
-		if rows != nil {
-			for rows.Next() {
-				var v string
-				if rows.Scan(&v) == nil {
-					for part := range strings.SplitSeq(v, "|") {
-						if part != "" {
-							envVals = append(envVals, regexp.QuoteMeta(part))
-						}
-					}
-				}
-			}
-			rows.Close()
+	known := func(vals []string) string {
+		if len(vals) == 0 {
+			return `(.+?)`
 		}
-		rows, _ = tm.db.Query(`SELECT match_value FROM service_names ORDER BY length(match_value) DESC`)
-		if rows != nil {
-			for rows.Next() {
-				var v string
-				if rows.Scan(&v) == nil {
-					for part := range strings.SplitSeq(v, "|") {
-						if part != "" {
-							svcVals = append(svcVals, regexp.QuoteMeta(part))
-						}
-					}
-				}
-			}
-			rows.Close()
-		}
+		return `((?:` + strings.Join(vals, "|") + `)|.+?)`
 	}
 
-	envRegex := `(.+?)`
-	if len(envVals) > 0 {
-		envRegex = fmt.Sprintf(`((?:%s)|.+?)`, strings.Join(envVals, "|"))
-	}
-	svcRegex := `(.+?)`
-	if len(svcVals) > 0 {
-		svcRegex = fmt.Sprintf(`((?:%s)|.+?)`, strings.Join(svcVals, "|"))
-	}
-
-	type tagOccurrence struct {
-		tag         string
-		placeholder string
-		regex       string
-		isCapture   bool
-	}
-	var occurrences []tagOccurrence
-	work := template
-
-	// Find all tag occurrences in order of appearance in the template string.
-	// We use a regex that matches any of our known tags.
-	tagRegex := regexp.MustCompile(`:env|:svc|:seq|:any`)
+	res := &CompilationResult{}
+	var b strings.Builder
+	b.WriteString("^")
+	groups := 0
+	last := 0
 	matches := tagRegex.FindAllStringIndex(template, -1)
-
-	var tagPositions []string
-	captureGroupCount := 0
-	var envIdx, svcIdx, seqIdx *int
-
-	tagRegexes := map[string]string{
-		":env": envRegex,
-		":svc": svcRegex,
-		":seq": `(\d+)`,
-		":any": `.*?`,
-	}
-
 	for i, loc := range matches {
+		b.WriteString(regexp.QuoteMeta(template[last:loc[0]]))
+		last = loc[1]
+
 		tag := template[loc[0]:loc[1]]
-		tagPositions = append(tagPositions, tag)
-
-		ph := fmt.Sprintf("%s%d%s", placeholder, i, placeholder)
-		regex := tagRegexes[tag]
-
-		// Optimization: if :any is followed by :seq, make it greedy to find the last number.
-		// Otherwise, make it reluctant to not over-match the next tag.
 		if tag == ":any" {
 			if i+1 < len(matches) && template[matches[i+1][0]:matches[i+1][1]] == ":seq" {
-				regex = `.*`
+				b.WriteString(`.*`)
 			} else {
-				regex = `.*?`
+				b.WriteString(`.*?`)
 			}
+			continue
 		}
 
-		// Optimization: ensure :seq doesn't capture partial numbers if preceded by greedy any
-		if tag == ":seq" {
-			regex = `(?<!\d)(\d+)`
+		groups++
+		idx := groups
+		switch tag {
+		case ":env":
+			b.WriteString(known(envVals))
+		case ":svc":
+			b.WriteString(known(svcVals))
+		case ":seq":
+			b.WriteString(`(?<!\d)(\d+)`)
+			res.SeqGroupIndex = &idx
 		}
-
-		isCapture := tag != ":any"
-
-		if isCapture {
-			captureGroupCount++
-			idx := captureGroupCount
-			switch tag {
-			case ":env":
-				envIdx = &idx
-			case ":svc":
-				svcIdx = &idx
-			case ":seq":
-				seqIdx = &idx
-			}
-		}
-
-		occurrences = append(occurrences, tagOccurrence{
-			tag:         tag,
-			placeholder: ph,
-			regex:       regex,
-			isCapture:   isCapture,
-		})
 	}
-
-	// Replace tags with placeholders in the working string.
-	// We do this backwards to not mess up indices if we were using string replacement,
-	// but since we have the locations from the original template, we can just build it.
-	var workBuilder strings.Builder
-	last := 0
-	for i, loc := range matches {
-		workBuilder.WriteString(template[last:loc[0]])
-		workBuilder.WriteString(occurrences[i].placeholder)
-		last = loc[1]
-	}
-	workBuilder.WriteString(template[last:])
-	work = workBuilder.String()
-
-	// Re-build the final regex.
-	phRegex := regexp.MustCompile(`\x00\d+\x00`)
-	var result strings.Builder
-	result.WriteString("^")
-	last = 0
-	phMatches := phRegex.FindAllStringIndex(work, -1)
-
-	for i, loc := range phMatches {
-		if loc[0] > last {
-			literal := work[last:loc[0]]
-			result.WriteString(regexp.QuoteMeta(literal))
-		}
-
-		result.WriteString(occurrences[i].regex)
-		last = loc[1]
-	}
-
-	if last < len(work) {
-		literal := work[last:]
-		result.WriteString(regexp.QuoteMeta(literal))
-	}
-	result.WriteString("$")
-
-	// Convert tagPositions to JSON
-	tagPositionsJSON := "[]"
-	if len(tagPositions) > 0 {
-		tagPositionsJSON = `["` + strings.Join(tagPositions, `","`) + `"]`
-	}
-
-	return &CompilationResult{
-		CompiledPattern: result.String(),
-		TagPositions:    tagPositionsJSON,
-		EnvGroupIndex:   envIdx,
-		SvcGroupIndex:   svcIdx,
-		SeqGroupIndex:   seqIdx,
-	}, nil
+	b.WriteString(regexp.QuoteMeta(template[last:]))
+	b.WriteString("$")
+	res.CompiledPattern = b.String()
+	return res, nil
 }
 
-// ValidateCompiledPattern checks whether a compiled regex is valid in
-// PostgreSQL by executing: SELECT ” ~ $1
-func (tm *TopologyManager) ValidateCompiledPattern(pattern string) error {
+// validatePattern checks that PostgreSQL accepts the regex.
+func (tm *TopologyManager) validatePattern(pattern string) error {
 	var ok bool
 	err := tm.db.QueryRow(`SELECT '' ~ $1`, pattern).Scan(&ok)
 	if err != nil {
@@ -242,16 +140,11 @@ func (tm *TopologyManager) ValidateCompiledPattern(pattern string) error {
 	return nil
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// topology_patterns CRUD
-// ─────────────────────────────────────────────────────────────────────────────
-
 // ListPatterns returns all topology patterns ordered by display_order.
 func (tm *TopologyManager) ListPatterns() ([]TopologyPattern, error) {
 	rows, err := tm.db.Query(`
-		SELECT id, template, compiled_pattern, tag_positions,
-		       env_group_index, svc_group_index, seq_group_index,
-		       display_order, created_at
+		SELECT id, template, compiled_pattern,
+		       seq_group_index, display_order
 		FROM topology_patterns
 		ORDER BY display_order, id
 	`)
@@ -263,9 +156,8 @@ func (tm *TopologyManager) ListPatterns() ([]TopologyPattern, error) {
 	var patterns []TopologyPattern
 	for rows.Next() {
 		var p TopologyPattern
-		if err := rows.Scan(&p.ID, &p.Template, &p.CompiledPattern, &p.TagPositions,
-			&p.EnvGroupIndex, &p.SvcGroupIndex, &p.SeqGroupIndex,
-			&p.DisplayOrder, &p.CreatedAt); err != nil {
+		if err := rows.Scan(&p.ID, &p.Template, &p.CompiledPattern,
+			&p.SeqGroupIndex, &p.DisplayOrder); err != nil {
 			return nil, err
 		}
 		patterns = append(patterns, p)
@@ -273,34 +165,19 @@ func (tm *TopologyManager) ListPatterns() ([]TopologyPattern, error) {
 	return patterns, rows.Err()
 }
 
-// CreatePattern compiles the given template and inserts a new topology_pattern row.
-func (tm *TopologyManager) CreatePattern(template string, displayOrder int) (*TopologyPattern, error) {
+// CreatePattern compiles the template and stores it.
+func (tm *TopologyManager) CreatePattern(template string, displayOrder int) error {
 	res, err := tm.CompileTemplate(template)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	if err := tm.ValidateCompiledPattern(res.CompiledPattern); err != nil {
-		return nil, err
+	if err := tm.validatePattern(res.CompiledPattern); err != nil {
+		return err
 	}
-
-	var p TopologyPattern
-	p.Template = template
-	p.CompiledPattern = res.CompiledPattern
-	p.TagPositions = res.TagPositions
-	p.EnvGroupIndex = res.EnvGroupIndex
-	p.SvcGroupIndex = res.SvcGroupIndex
-	p.SeqGroupIndex = res.SeqGroupIndex
-	p.DisplayOrder = displayOrder
-
-	err = tm.db.QueryRow(`
-		INSERT INTO topology_patterns (template, compiled_pattern, tag_positions, env_group_index, svc_group_index, seq_group_index, display_order)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
-		RETURNING id, created_at
-	`, template, res.CompiledPattern, res.TagPositions, res.EnvGroupIndex, res.SvcGroupIndex, res.SeqGroupIndex, displayOrder).Scan(&p.ID, &p.CreatedAt)
-	if err != nil {
-		return nil, err
-	}
-	return &p, nil
+	_, err = tm.db.Exec(`
+		INSERT INTO topology_patterns (template, compiled_pattern, seq_group_index, display_order)
+		VALUES ($1, $2, $3, $4)`, template, res.CompiledPattern, res.SeqGroupIndex, displayOrder)
+	return err
 }
 
 // UpdatePattern recompiles and updates an existing topology_pattern row.
@@ -309,17 +186,15 @@ func (tm *TopologyManager) UpdatePattern(id int, template string, displayOrder i
 	if err != nil {
 		return err
 	}
-	if err := tm.ValidateCompiledPattern(res.CompiledPattern); err != nil {
+	if err := tm.validatePattern(res.CompiledPattern); err != nil {
 		return err
 	}
 
 	_, err = tm.db.Exec(`
 		UPDATE topology_patterns
-		SET template = $1, compiled_pattern = $2, tag_positions = $3, 
-		    env_group_index = $4, svc_group_index = $5, seq_group_index = $6,
-		    display_order = $7
-		WHERE id = $8
-	`, template, res.CompiledPattern, res.TagPositions, res.EnvGroupIndex, res.SvcGroupIndex, res.SeqGroupIndex, displayOrder, id)
+		SET template = $1, compiled_pattern = $2, seq_group_index = $3, display_order = $4
+		WHERE id = $5
+	`, template, res.CompiledPattern, res.SeqGroupIndex, displayOrder, id)
 	return err
 }
 
@@ -329,14 +204,10 @@ func (tm *TopologyManager) DeletePattern(id int) error {
 	return err
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// environment_names CRUD
-// ─────────────────────────────────────────────────────────────────────────────
-
 // ListEnvironmentNames returns all environment name mappings ordered by display_order.
 func (tm *TopologyManager) ListEnvironmentNames() ([]EnvironmentName, error) {
 	rows, err := tm.db.Query(`
-		SELECT id, match_value, name, created_at
+		SELECT id, match_value, name
 		FROM environment_names
 		ORDER BY name, id
 	`)
@@ -348,7 +219,7 @@ func (tm *TopologyManager) ListEnvironmentNames() ([]EnvironmentName, error) {
 	var envs []EnvironmentName
 	for rows.Next() {
 		var e EnvironmentName
-		if err := rows.Scan(&e.ID, &e.MatchValue, &e.Name, &e.CreatedAt); err != nil {
+		if err := rows.Scan(&e.ID, &e.MatchValue, &e.Name); err != nil {
 			return nil, err
 		}
 		envs = append(envs, e)
@@ -362,45 +233,27 @@ func (tm *TopologyManager) CreateEnvironmentName(matchValue, name string) (*Envi
 	err := tm.db.QueryRow(`
 		INSERT INTO environment_names (match_value, name)
 		VALUES ($1, $2)
-		RETURNING id, match_value, name, created_at
-	`, matchValue, name).Scan(&e.ID, &e.MatchValue, &e.Name, &e.CreatedAt)
+		RETURNING id, match_value, name
+	`, matchValue, name).Scan(&e.ID, &e.MatchValue, &e.Name)
 	if err != nil {
 		return nil, err
 	}
-	_, _ = tm.SyncCompiledPatterns()
-	return &e, nil
-}
-
-// UpdateEnvironmentName updates an existing environment name mapping.
-func (tm *TopologyManager) UpdateEnvironmentName(id int, matchValue, name string) error {
-	_, err := tm.db.Exec(`
-		UPDATE environment_names
-		SET match_value = $1, name = $2
-		WHERE id = $3
-	`, matchValue, name, id)
-	if err == nil {
-		_, _ = tm.SyncCompiledPatterns()
-	}
-	return err
+	return &e, tm.recompile()
 }
 
 // DeleteEnvironmentName removes an environment name mapping by ID.
 func (tm *TopologyManager) DeleteEnvironmentName(id int) error {
 	_, err := tm.db.Exec(`DELETE FROM environment_names WHERE id = $1`, id)
-	if err == nil {
-		_, _ = tm.SyncCompiledPatterns()
+	if err != nil {
+		return err
 	}
-	return err
+	return tm.recompile()
 }
-
-// ─────────────────────────────────────────────────────────────────────────────
-// service_names CRUD
-// ─────────────────────────────────────────────────────────────────────────────
 
 // ListServiceNames returns all service name mappings ordered by display_order.
 func (tm *TopologyManager) ListServiceNames() ([]ServiceName, error) {
 	rows, err := tm.db.Query(`
-		SELECT s.id, s.match_value, s.name, s.has_pods, s.created_at,
+		SELECT s.id, s.match_value, s.name, s.has_pods,
 		       COALESCE(ARRAY_AGG(e.id   ORDER BY e.name) FILTER (WHERE e.id IS NOT NULL), '{}'),
 		       COALESCE(ARRAY_AGG(e.name ORDER BY e.name) FILTER (WHERE e.id IS NOT NULL), '{}')
 		FROM service_names s
@@ -417,7 +270,7 @@ func (tm *TopologyManager) ListServiceNames() ([]ServiceName, error) {
 	var svcs []ServiceName
 	for rows.Next() {
 		var s ServiceName
-		if err := rows.Scan(&s.ID, &s.MatchValue, &s.Name, &s.HasPods, &s.CreatedAt,
+		if err := rows.Scan(&s.ID, &s.MatchValue, &s.Name, &s.HasPods,
 			pq.Array(&s.EnvironmentIDs), pq.Array(&s.EnvironmentNames)); err != nil {
 			return nil, err
 		}
@@ -454,8 +307,8 @@ func (tm *TopologyManager) CreateServiceName(matchValue, name string, hasPods bo
 	err = tx.QueryRow(`
 		INSERT INTO service_names (match_value, name, has_pods)
 		VALUES ($1, $2, $3)
-		RETURNING id, match_value, name, has_pods, created_at
-	`, matchValue, name, hasPods).Scan(&s.ID, &s.MatchValue, &s.Name, &s.HasPods, &s.CreatedAt)
+		RETURNING id, match_value, name, has_pods
+	`, matchValue, name, hasPods).Scan(&s.ID, &s.MatchValue, &s.Name, &s.HasPods)
 	if err != nil {
 		return nil, err
 	}
@@ -465,8 +318,7 @@ func (tm *TopologyManager) CreateServiceName(matchValue, name string, hasPods bo
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	_, _ = tm.SyncCompiledPatterns()
-	return &s, nil
+	return &s, tm.recompile()
 }
 
 // UpdateServiceName updates an existing service name mapping.
@@ -490,27 +342,22 @@ func (tm *TopologyManager) UpdateServiceName(id int, matchValue, name string, ha
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	_, _ = tm.SyncCompiledPatterns()
-	return nil
+	return tm.recompile()
 }
 
 // DeleteServiceName removes a service name mapping by ID.
 func (tm *TopologyManager) DeleteServiceName(id int) error {
 	_, err := tm.db.Exec(`DELETE FROM service_names WHERE id = $1`, id)
-	if err == nil {
-		_, _ = tm.SyncCompiledPatterns()
+	if err != nil {
+		return err
 	}
-	return err
+	return tm.recompile()
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Preview helper
-// ─────────────────────────────────────────────────────────────────────────────
-
-// PreviewPattern returns hostnames from the assets table that match the
-// given compiled regex pattern. Limited to 20 results for the admin preview.
+// PreviewPattern returns up to 20 active hostnames the compiled regex
+// matches.
 func (tm *TopologyManager) PreviewPattern(compiledPattern string) ([]string, error) {
-	rows, err := tm.db.Query(`
+	return tm.hostnames(`
 		SELECT hostname
 		FROM assets
 		WHERE is_active = TRUE
@@ -518,25 +365,13 @@ func (tm *TopologyManager) PreviewPattern(compiledPattern string) ([]string, err
 		ORDER BY hostname
 		LIMIT 20
 	`, compiledPattern)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var hostnames []string
-	for rows.Next() {
-		var h string
-		if err := rows.Scan(&h); err != nil {
-			return nil, err
-		}
-		hostnames = append(hostnames, h)
-	}
-	return hostnames, rows.Err()
 }
 
-// PreviewEnvironment returns hostnames that match any topology pattern and contain the given matchValue.
-func (tm *TopologyManager) PreviewEnvironment(matchValue string) ([]string, error) {
-	rows, err := tm.db.Query(`
+// PreviewMatchValue returns up to 20 active hostnames that some topology
+// pattern matches and that contain one of the '|'-separated parts of
+// matchValue.
+func (tm *TopologyManager) PreviewMatchValue(matchValue string) ([]string, error) {
+	return tm.hostnames(`
 		SELECT a.hostname
 		FROM assets a
 		WHERE a.is_active = TRUE
@@ -551,6 +386,10 @@ func (tm *TopologyManager) PreviewEnvironment(matchValue string) ([]string, erro
 		ORDER BY a.hostname
 		LIMIT 20
 	`, matchValue)
+}
+
+func (tm *TopologyManager) hostnames(query string, args ...any) ([]string, error) {
+	rows, err := tm.db.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -567,92 +406,45 @@ func (tm *TopologyManager) PreviewEnvironment(matchValue string) ([]string, erro
 	return hostnames, rows.Err()
 }
 
-// PreviewService returns hostnames that match any topology pattern and contain the given matchValue.
-func (tm *TopologyManager) PreviewService(matchValue string) ([]string, error) {
-	rows, err := tm.db.Query(`
-		SELECT a.hostname
-		FROM assets a
-		WHERE a.is_active = TRUE
-		  AND EXISTS (
-			  SELECT 1 FROM unnest(string_to_array($1, '|')) AS part
-			  WHERE a.hostname ILIKE '%' || part || '%'
-		  )
-		  AND EXISTS (
-			  SELECT 1 FROM topology_patterns tp
-			  WHERE a.hostname ~ tp.compiled_pattern
-		  )
-		ORDER BY a.hostname
-		LIMIT 20
-	`, matchValue)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var hostnames []string
-	for rows.Next() {
-		var h string
-		if err := rows.Scan(&h); err != nil {
-			return nil, err
-		}
-		hostnames = append(hostnames, h)
-	}
-	return hostnames, rows.Err()
-}
-
-// SyncCompiledPatterns checks all stored topology patterns and recompiles their regexes.
-// If the newly compiled regex differs from the one stored in the database (e.g., due to an engine update),
-// it updates the database automatically. Returns the number of updated patterns.
+// SyncCompiledPatterns recompiles every stored template and stores the regexes
+// that changed, which happens when the configured values or the compiler
+// itself change. It returns how many patterns it updated.
 func (tm *TopologyManager) SyncCompiledPatterns() (int, error) {
-	rows, err := tm.db.Query("SELECT id, template, compiled_pattern FROM topology_patterns")
+	envVals, svcVals, err := tm.knownValues()
 	if err != nil {
 		return 0, err
 	}
-	defer rows.Close()
-
-	var updates []struct {
-		id       int
-		template string
-	}
-
-	for rows.Next() {
-		var id int
-		var template, storedCompiled string
-		if err := rows.Scan(&id, &template, &storedCompiled); err != nil {
-			return 0, err
-		}
-
-		res, err := tm.CompileTemplate(template)
-		if err != nil {
-			continue // Skip invalid templates
-		}
-
-		if res.CompiledPattern != storedCompiled {
-			updates = append(updates, struct {
-				id       int
-				template string
-			}{id, template})
-		}
-	}
-	if err := rows.Err(); err != nil {
+	patterns, err := tm.ListPatterns()
+	if err != nil {
 		return 0, err
 	}
 
-	for _, u := range updates {
-		res, err := tm.CompileTemplate(u.template)
+	updated := 0
+	for _, p := range patterns {
+		res, err := compileTemplate(p.Template, envVals, svcVals)
 		if err != nil {
+			slog.Warn(fmt.Sprintf("Topology: pattern %d (%q) no longer compiles: %v", p.ID, p.Template, err))
+			continue
+		}
+		if res.CompiledPattern == p.CompiledPattern {
 			continue
 		}
 		_, err = tm.db.Exec(`
-			UPDATE topology_patterns 
-			SET compiled_pattern = $1, tag_positions = $2, 
-			    env_group_index = $3, svc_group_index = $4, seq_group_index = $5 
-			WHERE id = $6`,
-			res.CompiledPattern, res.TagPositions, res.EnvGroupIndex, res.SvcGroupIndex, res.SeqGroupIndex, u.id)
+			UPDATE topology_patterns SET compiled_pattern = $1, seq_group_index = $2 WHERE id = $3`,
+			res.CompiledPattern, res.SeqGroupIndex, p.ID)
 		if err != nil {
-			return len(updates), err
+			return updated, err
 		}
+		updated++
 	}
+	return updated, nil
+}
 
-	return len(updates), nil
+// recompile brings the stored patterns up to date after the environment or
+// service values they prefer changed.
+func (tm *TopologyManager) recompile() error {
+	if _, err := tm.SyncCompiledPatterns(); err != nil {
+		return fmt.Errorf("saved, but recompiling the topology patterns failed: %w", err)
+	}
+	return nil
 }

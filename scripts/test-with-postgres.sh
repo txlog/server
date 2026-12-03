@@ -32,7 +32,9 @@ trap cleanup EXIT
 
 ready=
 for _ in $(seq 1 30); do
-  if podman exec "$CONTAINER" pg_isready -U postgres -d txlog_test >/dev/null 2>&1; then
+  # Over TCP: the image's first-boot server listens only on the Unix socket
+  # and is restarted before the real one accepts connections.
+  if podman exec "$CONTAINER" pg_isready -h 127.0.0.1 -U postgres -d txlog_test >/dev/null 2>&1; then
     ready=1
     break
   fi

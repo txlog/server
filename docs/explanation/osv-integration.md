@@ -77,8 +77,8 @@ which include labels such as `"Important"`, `"Critical"`, `"Moderate"`, or `"Low
 
 ### 3. Text-Based Fallback
 
-When neither structured severity data nor CVSS vectors are available, Txlog employs keyword matching in the `summary`
-and `details` fields. Since RHEL-family advisories prepend summary strings with severity keywords, these are mapped to
+When neither structured severity data nor CVSS vectors are available, Txlog looks for whole-word keywords in the
+`summary` and `details` fields (so "overflow" does not match "LOW"). Since RHEL-family advisories prepend summary strings with severity keywords, these are mapped to
 standard labels:
 
 - **"CRITICAL"** → `CRITICAL` (Synthetic CVSS Score: 9.5)

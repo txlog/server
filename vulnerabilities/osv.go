@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode"
 )
 
 type osvQueryBatch struct {
@@ -92,26 +93,30 @@ func (v *osvVuln) severityAndScore() (severity string, cvssScore float64) {
 	}
 
 	if severity == "" {
-		summaryUpper := strings.ToUpper(v.Summary)
-		detailsUpper := strings.ToUpper(v.Details)
+		// Advisories without a score name their rating in words, such as
+		// "Important: kernel security update".
+		words := map[string]bool{}
+		for _, w := range strings.FieldsFunc(strings.ToUpper(v.Summary+" "+v.Details), func(r rune) bool { return !unicode.IsLetter(r) }) {
+			words[w] = true
+		}
 
 		switch {
-		case strings.Contains(summaryUpper, "CRITICAL") || strings.Contains(detailsUpper, "CRITICAL"):
+		case words["CRITICAL"]:
 			severity = "CRITICAL"
 			if cvssScore == 0 {
 				cvssScore = 9.5
 			}
-		case strings.Contains(summaryUpper, "IMPORTANT") || strings.Contains(summaryUpper, "HIGH") || strings.Contains(detailsUpper, "HIGH"):
+		case words["IMPORTANT"] || words["HIGH"]:
 			severity = "HIGH"
 			if cvssScore == 0 {
 				cvssScore = 8.0
 			}
-		case strings.Contains(summaryUpper, "MODERATE") || strings.Contains(summaryUpper, "MEDIUM") || strings.Contains(detailsUpper, "MEDIUM"):
+		case words["MODERATE"] || words["MEDIUM"]:
 			severity = "MEDIUM"
 			if cvssScore == 0 {
 				cvssScore = 5.5
 			}
-		case strings.Contains(summaryUpper, "LOW") || strings.Contains(detailsUpper, "LOW"):
+		case words["LOW"]:
 			severity = "LOW"
 			if cvssScore == 0 {
 				cvssScore = 3.0

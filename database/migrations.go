@@ -49,12 +49,12 @@ func newMigrator(db *sql.DB) (*migrate.Migrate, error) {
 	}
 	source, err := iofs.New(migrationsFS, "migrations")
 	if err != nil {
-		driver.Close()
+		_ = driver.Close()
 		return nil, fmt.Errorf("failed to create migration source: %w", err)
 	}
 	m, err := migrate.NewWithInstance("iofs", source, "postgres", driver)
 	if err != nil {
-		driver.Close()
+		_ = driver.Close()
 		return nil, fmt.Errorf("failed to create migration instance: %w", err)
 	}
 	return m, nil

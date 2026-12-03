@@ -26,7 +26,11 @@ func TestMigrate_RerunsFailedMigration(t *testing.T) {
 	if _, err := admin.Exec(`CREATE DATABASE ` + name); err != nil {
 		t.Fatal(err)
 	}
-	defer admin.Exec(`DROP DATABASE IF EXISTS ` + name + ` WITH (FORCE)`)
+	defer func() {
+		if _, err := admin.Exec(`DROP DATABASE IF EXISTS ` + name + ` WITH (FORCE)`); err != nil {
+			t.Error(err)
+		}
+	}()
 
 	db, err := sql.Open("postgres", strings.Replace(testdb.ConnString, "dbname=txlog_test", "dbname="+name, 1))
 	if err != nil {

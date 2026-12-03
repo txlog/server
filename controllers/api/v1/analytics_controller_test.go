@@ -19,8 +19,11 @@ func TestGetAnomalies_RapidChange(t *testing.T) {
 
 	const machineID, hostname = "analytics-test-rapid", "analytics-test-rapid-host"
 	cleanup := func() {
-		db.Exec(`DELETE FROM transaction_items WHERE machine_id = $1`, machineID)
-		db.Exec(`DELETE FROM transactions WHERE machine_id = $1`, machineID)
+		for _, table := range []string{"transaction_items", "transactions"} {
+			if _, err := db.Exec(`DELETE FROM `+table+` WHERE machine_id = $1`, machineID); err != nil {
+				t.Error(err)
+			}
+		}
 	}
 	cleanup()
 	defer cleanup()

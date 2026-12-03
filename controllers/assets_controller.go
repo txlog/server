@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -57,7 +58,7 @@ func GetAssetsIndex(database *sql.DB) gin.HandlerFunc {
 
 		if search != "" {
 			column := "a.hostname"
-			if isMachineID(search) {
+			if machineIDPattern.MatchString(search) {
 				column = "a.machine_id"
 			}
 			where = append(where, column+" ILIKE "+arg(likePattern(search)))
@@ -132,19 +133,8 @@ func GetAssetsIndex(database *sql.DB) gin.HandlerFunc {
 	}
 }
 
-// isMachineID reports whether s looks like a machine ID: 32 ASCII letters or
-// digits.
-func isMachineID(s string) bool {
-	if len(s) != 32 {
-		return false
-	}
-	for _, r := range s {
-		if !(r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z') {
-			return false
-		}
-	}
-	return true
-}
+// machineIDPattern matches a search term that looks like a machine ID.
+var machineIDPattern = regexp.MustCompile(`^[0-9A-Za-z]{32}$`)
 
 // likePattern turns a search term into an ILIKE pattern that matches it
 // anywhere, with * as a wildcard.

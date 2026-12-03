@@ -18,7 +18,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 `Security` in case of vulnerabilities.
 -->
 
-## [1.39.4] - 2026-12-02
+## [1.40.0] - 2026-12-03
 
 ### Fixed
 

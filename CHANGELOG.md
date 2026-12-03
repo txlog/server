@@ -18,6 +18,118 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 `Security` in case of vulnerabilities.
 -->
 
+## [1.39.4] - 2026-12-02
+
+### Fixed
+
+- **Assets**: a transaction sent by the agent no longer clears the operating
+  system, agent version and restart state that the last execution reported, so
+  the asset pages, `/v1/machines` filters and CVE exposure keep showing them.
+- **Asset page**: an unknown machine ID answers 404 instead of an error page,
+  and an asset whose executions were removed by retention opens again.
+- **Analytics**: the anomaly report lists packages changed more than three
+  times in a day again; the query result was read incorrectly and silently
+  dropped.
+- **Statistics**: installed and upgraded package counts join items to their
+  own machine's transaction, so machines sharing a transaction ID are no longer
+  counted twice.
+- **Topology**: environment and service filters on `/assets` match every
+  `|`-separated value of a mapping, and `/topology` lists assets that match no
+  pattern as out of topology.
+- **Monthly report**: lists the builds installed or upgraded to during the
+  month; it listed the builds that upgrades replaced. The operating system of
+  each build comes from the asset instead of the last execution, so it no
+  longer turns into "Unknown OS" after execution retention.
+- **Asset page**: the delete button works again (it called a route that does
+  not exist), and the transaction list shows how many vulnerabilities each
+  transaction introduced, which was always 0.
+- **Anomalies**: a downgrade anomaly reports the version it came from in
+  `from_version`, which was always empty.
+- **Vulnerabilities**: an error answer from the OSV batch API fails the
+  update instead of reading as "no vulnerabilities".
+- **Authentication**: a database error while reading the session answers
+  500 instead of signing the user out.
+- **Errors**: every list the dashboard and the API read from the database
+  now fails instead of coming back incomplete when the read is interrupted.
+- **Security**: hostnames, package names, advisories and error messages that
+  dashboard pages load from the API are escaped before they are shown, so a
+  value reported by an agent can no longer inject HTML or scripts.
+- **Pagination**: the page links of `/assets` and `/packages` keep the search
+  and filters of the current page.
+- **Packages**: `GET /v1/packages/{name}/{version}/{release}/assets` lists the
+  active assets whose latest event for that build installed it, by their
+  current hostname. It missed machines that downgraded to the build, that keep
+  it beside a newer one (as the kernel does) or whose last item for the
+  package was a reason change. A package page no longer fails when a
+  transaction has no end time.
+- **Vulnerabilities**: an advisory the OSV batch API returns without details
+  no longer overwrites the stored one, and a failed batch is logged instead of
+  ending the update in silence.
+- **Transactions**: a transaction with more than 6,500 items is stored in
+  batches instead of exceeding the PostgreSQL parameter limit.
+- **Executions**: a non-numeric execution ID answers 404.
+- **Version check**: fetching the latest server version gives up after 10
+  seconds and ignores error answers.
+- **Migrations**: running migrations no longer closes the server's database
+  pool, and a migration that failed runs again instead of being marked as
+  applied with its changes missing.
+- **Assets**: an old transaction sent by the agent no longer moves an asset's
+  last seen time back, which made active machines look inactive (and eligible
+  for the inactive-asset cleanup).
+- **Dashboard**: the OS and agent version lists open the assets of versions
+  that contain `+` or `&`, and the "Undefined OS" / "undefined version" rows
+  open the assets that never reported one. `/v1/machines` selects those with an
+  empty `os` or `agent_version` parameter.
+- **Vulnerabilities**: an advisory without a score is rated from whole words
+  in its text, so "overflow" or "allow" no longer rate it LOW and "highly" no
+  longer rates it HIGH.
+- **Package progression**: the weekly chart counts upgrades by the same
+  action as the statistics and the most updated packages.
+- **Security**: an OIDC sign-in takes over an existing account with the same
+  email (such as one created by LDAP) only when the provider verified that
+  email. Users are recognized by their OIDC subject first.
+- **Executions**: `GET /v1/executions` returns the `needs_restarting` and
+  `restarting_reason` each execution reported, which were stored but never
+  read.
+- **Vulnerabilities**: the advisories shown for a transaction use the
+  operating system of the asset that recorded it, instead of every asset the
+  machine ever had.
+- **Dashboard**: the most updated packages count the transactions of active
+  machines by machine ID, so a renamed machine is still counted.
+- **Topology**: an invalid display order for a template answers 400 instead
+  of being saved as 0.
+
+### Changed
+
+- **Authentication**: when neither OIDC nor LDAP is configured, the session,
+  admin and API key middlewares are no longer installed at all. OIDC sign-in
+  no longer asks for offline access, since the server never used the refresh
+  token.
+- **Database**: a migration drops the unused dashboard materialized views and
+  the unused `tag_positions`, `env_group_index` and `svc_group_index` columns
+  of `topology_patterns`. A second one drops the scoreboard columns
+  nothing read (severity breakdown, `is_security_patch`, `max_severity_fixed`,
+  `vulnerable_packages_updated`) and the advisory `details`, `modified_at`
+  and `published_at` columns.
+- **API**: `/v1/machines`, `/v1/machines/ids` and
+  `/v1/assets/requiring-restart` answer with the same asset list, which now
+  includes `begin_time` (when the asset was first seen) everywhere, and are
+  documented as `models.AssetInfo` in the Swagger spec.
+- **Actions**: the lowercase action names `installed`, `upgrade` and `removed`,
+  which neither dnf nor the agent ever sends, are no longer matched.
+- **Internals**: OSV ecosystem matching, DNF action lists, asset upserts and
+  the monthly report query each have a single definition shared by the
+  dashboard, the API and the scheduler.
+
+### Removed
+
+- **Admin**: the "Skip TLS Verify" rows, which showed a setting the server
+  never had, the "Force Clean State" button, which posted to a route that does
+  not exist ("Force Clean & Run" does the same and works), and the unused
+  `POST /admin/topology/environments/update` route.
+- **API**: never-filled vulnerability fields of `models.Transaction` and the
+  `arch`/`repo` fields of `models.Package` in the Swagger spec.
+
 ## [1.39.3] - 2026-11-16
 
 ### Changed

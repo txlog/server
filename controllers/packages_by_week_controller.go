@@ -37,13 +37,13 @@ func getGraphData(ctx context.Context, database *sql.DB) ([]models.PackageProgre
       SELECT
         DATE_TRUNC('week', t.begin_time)::DATE AS week,
         COUNT(*) FILTER (WHERE ti.action = 'Install') AS install,
-        COUNT(*) FILTER (WHERE ti.action = 'Upgraded') AS upgraded
+        COUNT(*) FILTER (WHERE ti.action = 'Upgrade') AS upgraded
       FROM
         transaction_items AS ti
       JOIN
         transactions AS t ON ti.transaction_id = t.transaction_id AND ti.machine_id = t.machine_id
       WHERE
-        ti.action IN ('Install', 'Upgraded')
+        ti.action IN ('Install', 'Upgrade')
       GROUP BY
         week
       ORDER BY

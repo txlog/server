@@ -73,7 +73,7 @@ func TestGetGraphData(t *testing.T) {
 
 				_, err = db.Exec(`
 					INSERT INTO transaction_items (transaction_id, machine_id, package, action, version, arch, repo)
-					VALUES ($1, $2, $3, 'Upgraded', '2.0.0', 'x86_64', 'test-repo')`,
+					VALUES ($1, $2, $3, 'Upgrade', '2.0.0', 'x86_64', 'test-repo')`,
 					transactionID, machineID, fmt.Sprintf("upgrade-package-w%d-%d", week, i))
 				if err != nil {
 					t.Fatalf("Failed to insert transaction_item: %v", err)
@@ -254,7 +254,7 @@ func TestGetGraphDataWithOnlyInstalls(t *testing.T) {
 	})
 }
 
-// TestGetGraphDataWithOnlyUpgrades tests with only Upgraded actions
+// TestGetGraphDataWithOnlyUpgrades tests with only Upgrade actions
 func TestGetGraphDataWithOnlyUpgrades(t *testing.T) {
 	db := testdb.Open(t)
 	defer db.Close()
@@ -262,7 +262,7 @@ func TestGetGraphDataWithOnlyUpgrades(t *testing.T) {
 
 	machineID := "packages-test-machine-003"
 
-	t.Run("Insert only Upgraded actions", func(t *testing.T) {
+	t.Run("Insert only Upgrade actions", func(t *testing.T) {
 		beginTime := time.Now().AddDate(0, 0, -1)
 		transactionID := 1
 
@@ -276,7 +276,7 @@ func TestGetGraphDataWithOnlyUpgrades(t *testing.T) {
 
 		_, err = db.Exec(`
 			INSERT INTO transaction_items (transaction_id, machine_id, package, action, version, arch, repo)
-			VALUES ($1, $2, $3, 'Upgraded', '2.0.0', 'x86_64', 'test-repo')`,
+			VALUES ($1, $2, $3, 'Upgrade', '2.0.0', 'x86_64', 'test-repo')`,
 			transactionID, machineID, "upgrade-only-package")
 		if err != nil {
 			t.Fatalf("Failed to insert transaction_item: %v", err)

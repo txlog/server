@@ -34,7 +34,18 @@ func scanUser(row interface{ Scan(...any) error }) (*User, error) {
 // findUser returns the user whose column equals value, or nil when there is
 // none.
 func findUser(db *sql.DB, column, value string) (*User, error) {
-	u, err := scanUser(db.QueryRow(`SELECT `+userColumns+` FROM users WHERE `+column+` = $1`, value))
+	var columnName string
+	switch column {
+	case "id":
+		columnName = "id"
+	case "sub":
+		columnName = "sub"
+	case "email":
+		columnName = "email"
+	default:
+		return nil, errors.New("invalid input")
+	}
+	u, err := scanUser(db.QueryRow(`SELECT `+userColumns+` FROM users WHERE `+columnName+` = $1`, value))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

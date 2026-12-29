@@ -5,7 +5,9 @@
 All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
-and this project adheres to [Semantic
+and this project uses [Calendar Versioning](https://calver.org) with the format
+`YY.0M.PATCH`: the year, the month with two digits, and a patch number that
+starts at 0 each month. Versions before 26.12.0 use [Semantic
 Versioning](https://semver.org/spec/v2.0.0.html).
 
 <!--
@@ -17,6 +19,28 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 `Fixed` for any bug fixes.
 `Security` in case of vulnerabilities.
 -->
+
+## [26.12.0] - 2026-12-29
+
+### Changed
+
+- **Versioning**: the server uses Calendar Versioning (`YY.0M.PATCH`) instead of
+  Semantic Versioning. The version number no longer shows if a release has
+  incompatible changes. Read this changelog before you upgrade.
+- **Dashboard**: the lines of small text, which includes the tables, are higher.
+  This change comes from `@cloudflare/kumo` 2.22.0.
+- **Build**: Go changed from 1.27.4 to 1.27.5. The CI workflows use Node.js 24,
+  Cosign 2.6.6 and the latest major versions of the GitHub Actions.
+- **Dependencies**: `gin` changed from 1.12.0 to 1.13.0, `go-oidc/v3` from 3.21.0
+  to 3.22.0 and `@cloudflare/kumo` from 2.18.1 to 2.22.0. The indirect Go modules
+  also changed, which includes `golang.org/x/crypto` 0.62.0 and
+  `golang.org/x/net` 0.65.0.
+
+### Security
+
+- **Authentication**: the user lookup accepts only the columns `id`, `sub` and
+  `email`. The server never used a column name from a request, so earlier
+  versions are not vulnerable.
 
 ## [1.40.0] - 2026-12-03
 

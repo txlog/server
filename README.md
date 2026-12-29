@@ -9,8 +9,8 @@
     <strong>Server to receive data from Txlog Agent</strong>
   </p>
   <p align="center">
-    <a href="https://semver.org">
-      <img src="https://img.shields.io/badge/SemVer-2.0.0-22bfda.svg" alt="SemVer Format">
+    <a href="https://calver.org">
+      <img src="https://img.shields.io/badge/CalVer-YY.0M.PATCH-22bfda.svg" alt="CalVer Format">
     </a>
     <a href="./CHANGELOG.md">
       <img src="https://img.shields.io/badge/changelog-Keep_a_Changelog_v1.1.0-E05735" alt="Keep a Changelog">

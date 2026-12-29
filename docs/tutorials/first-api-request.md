@@ -31,7 +31,7 @@ curl http://localhost:8080/v1/version
 }
 ```
 
-`make run` builds a development version. A released version answers with its number (for example, `1.40.0`).
+`make run` builds a development version. A released version answers with its number (for example, `26.12.0`).
 
 ## Step 2: List the Machines
 

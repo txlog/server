@@ -219,7 +219,7 @@ func main() {
 		v1Group.Use(middleware.APIKeyMiddleware(db))
 	}
 	{
-		v1Group.GET("/version", v1API.GetVersions(version.SemVer))
+		v1Group.GET("/version", v1API.GetVersions(version.Version))
 
 		v1Group.GET("/transactions/ids", v1API.GetTransactionIDs(db))
 		v1Group.POST("/transactions", v1API.PostTransactions(db))

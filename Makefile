@@ -46,7 +46,7 @@ css-watch:
 
 ## build: Compile a binary
 build: css
-	@CGO_ENABLED=0 GOOS="linux" GOARCH="amd64" go build -ldflags="-s -w -extldflags=-static -X 'github.com/txlog/server/version.SemVer=$(VERSION)'" -trimpath -o bin/txlog-server
+	@CGO_ENABLED=0 GOOS="linux" GOARCH="amd64" go build -ldflags="-s -w -extldflags=-static -X 'github.com/txlog/server/version.Version=$(VERSION)'" -trimpath -o bin/txlog-server
 
 ## run: Run the server code
 run:

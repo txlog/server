@@ -129,7 +129,7 @@ func Min(a, b int) int {
 }
 
 func Version() string {
-	return version.SemVer
+	return version.Version
 }
 
 // DnfUser returns the login in a DNF user such as "Rodrigo Avila <rodrigo.avila>",

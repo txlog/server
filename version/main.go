@@ -2,8 +2,8 @@ package version
 
 import "sync/atomic"
 
-// SemVer is this build's version, set at link time.
-var SemVer = "0.0-dev"
+// Version is this build's version (CalVer, YY.0M.PATCH), set at link time.
+var Version = "0.0-dev"
 
 var latest atomic.Value
 
